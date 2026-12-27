@@ -4,6 +4,10 @@ This is the intended security boundary, not a claim of host qualification.
 Tailscale supplies the tunnel. This system selects a managed Mullvad exit,
 checks it and constrains local egress. It does not create its own VPN.
 
+For the original entry points, observed restart behavior, effect imports and
+the order of changes see [decision 0003](decisions/0003-boundaries.md). The
+traces below specify requirements, not measured latencies or a release grant.
+
 | Component | Owned effects | Not authority for |
 | --- | --- | --- |
 | `vpn-controller-guard` | With network administration capability, install an atomic default-drop base for output and forwarding at boot. Initialize or close on failure and shutdown. | Opening, renewal, user input, profile-dependent startup |
@@ -55,8 +59,9 @@ changes. No unrestricted host shell or firewall language crosses IPC.
   automatic acceptance of the abandoned request.
 * A check starts at elapsed 1000 ms, finishes at 7000 and waits 1500 in a queue.
   The original deadline is 11000. At 8500 with 2000 ms reserved, at most **500
-  ms** may be installed. Another 500 ms of delay leaves no usable grant even
-  though the input is still fresh. A late acknowledgement never resets time.
+  ms** remains before the client transit reserve. The client cannot request
+  a whole second, so it refuses the grant even though the input is still fresh.
+  A late acknowledgement never resets time.
 * Any mismatch, lock, loss of a route event stream, wake or restart invalidates
   in-flight evidence and requests closure. Only confirmed closure yields
   `locked`. On loss of the base policy do not infer safety from a timer.
