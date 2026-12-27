@@ -1,0 +1,28 @@
+[Unit]
+Description=Early unconditional egress guard
+DefaultDependencies=no
+After=local-fs.target
+Before=sysinit.target network-pre.target vpn-controller-guard.service shutdown.target
+Conflicts=shutdown.target
+RefuseManualStop=yes
+
+[Service]
+Type=oneshot
+User=root
+RemainAfterExit=yes
+ExecStart=/run/current-system/sw/bin/vpn-controller-guard close
+ExecStop=/run/current-system/sw/bin/vpn-controller-guard close
+UMask=0022
+CapabilityBoundingSet=CAP_NET_ADMIN
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/run
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+RestrictAddressFamilies=AF_NETLINK AF_UNIX
+TimeoutStartSec=10
+TimeoutStopSec=10
+
+[Install]
+WantedBy=sysinit.target

@@ -1,0 +1,8 @@
+[Unit]
+Description=Reserved tunnel transport cgroup
+DefaultDependencies=no
+Before=vpn-controller-guard.service shutdown.target
+Conflicts=shutdown.target
+
+[Slice]
+CPUAccounting=yes

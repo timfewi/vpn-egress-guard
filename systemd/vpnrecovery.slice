@@ -1,0 +1,8 @@
+[Unit]
+Description=Reserved SSH reply cgroup
+DefaultDependencies=no
+Before=vpn-controller-guard.service shutdown.target
+Conflicts=shutdown.target
+
+[Slice]
+CPUAccounting=yes

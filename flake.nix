@@ -20,6 +20,14 @@
         unzip patch which file
       ];
     in {
+      packages.${system}.default = pkgs.callPackage ./nix/package.nix {};
+      nixosModules.default = import ./nix/module.nix;
+      nixosModules.vpnController = self.nixosModules.default;
+      checks.${system} = import ./nix/checks.nix {
+        inherit nixpkgs system pkgs;
+        module = self.nixosModules.default;
+        package = self.packages.${system}.default;
+      };
       devShells.${system}.default = pkgs.mkShell {
         packages = [ bazel ] ++ native ++ (with pkgs; [
           git cacert buildifier cargo rustc clippy rustfmt time
