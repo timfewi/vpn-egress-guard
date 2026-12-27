@@ -34,7 +34,7 @@ pub async fn available(socket: &UnixStream) -> std::io::Result<()> {
         .await
 }
 
-pub async fn receive<T: DeserializeOwned>(
+pub async fn receive<T: DeserializeOwned + Serialize>(
     stream: &mut (impl AsyncRead + Unpin),
 ) -> Result<T, &'static str> {
     let length = stream.read_u32().await.map_err(|_| FAILED)? as usize;
@@ -43,7 +43,14 @@ pub async fn receive<T: DeserializeOwned>(
     }
     let mut bytes = vec![0; length];
     stream.read_exact(&mut bytes).await.map_err(|_| FAILED)?;
-    crate::object(&bytes)
+    // Decode directly first so duplicate keys are errors, then compare the
+    // entire shape. Serde also accepts positional arrays for nested structs
+    // and object-shaped unit tags. Neither representation belongs to v1.
+    // Key order, whitespace and equivalent string escaping are immaterial.
+    let message: T = crate::object(&bytes)?;
+    let received: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| FAILED)?;
+    let expected = serde_json::to_value(&message).map_err(|_| FAILED)?;
+    (received == expected).then_some(message).ok_or(FAILED)
 }
 pub async fn send<T: Serialize>(
     stream: &mut (impl AsyncWrite + Unpin),

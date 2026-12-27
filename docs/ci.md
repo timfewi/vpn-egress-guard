@@ -1,0 +1,72 @@
+# What a public check proves
+
+From the root of a clean clone on x86_64 Linux with Git and flake-enabled Nix:
+
+```sh
+nix develop --no-update-lock-file --command bash ci/check.sh
+```
+
+Allow time and disk for the initial [toolchain build](build.md). Use a recent
+kernel with Unix peer pidfds even for the local socket tests. No account,
+privileged operation, installed service, real address lookup or packet is
+required. The first run downloads public, locked build inputs. After preparation,
+Cargo runs offline and Bazel builds and tests with fetching disabled. Test in a
+clean, disposable environment without private files, host sockets, settings,
+credentials, user tool overrides or shared writable caches. Do not rely on a
+build sandbox alone to isolate untrusted changes.
+
+1. Evaluate the disabled, explicitly opted-in and conflicting host configs.
+   Check the actual numeric Bazel version, Rust formatting, Buildifier and
+   Clippy with warnings denied. Refuse lockfile updates. `ci/locks.py` also
+   checks package identity, public source URL and SHA-256 across the two
+   crate graphs, including development and target-specific entries.
+2. Build the three programs and test driver separately. Run all Cargo targets
+   and uncached `//:fast_tests`. `ci/compare.py` matches every `tests/*.rs`
+   against the queried suite, counts *passing Rust cases*, and requires the
+   same multiset of case names from both runners. Empty suites, ignored cases,
+   missing logs and mismatched totals fail. Zero-case binary harnesses are
+   not counted as tests. Add new integration files to `SUITES` and declare
+   every included file and child executable in `BUILD.bazel`.
+3. Run real binaries using Cargo metadata and Bazel output directories, not
+   `PATH`. Require offline `ready` at 9,999 ms, `locked` at 10,000 ms, a valid
+   disabled profile and a trace in which a late success cannot undo a lock.
+   Each child gets an empty environment and a 30-second limit. The Rust suites
+   also cover empty or oversized frames, lost acknowledgements, path changes,
+   generated time bounds, reordering, redaction and in-memory TLS.
+
+For example, the nested command `["lock"]` was accepted by the generic Rust
+decoder as if it were `{"command":"lock"}`. An array could also stand in for
+the health object. The framed decoder now checks the entire typed shape after
+duplicate-aware parsing on both sockets. The regression requires rejection
+before dispatch, while retaining JSON whitespace, escaping and key reordering.
+
+## Trust boundaries
+
+The public workflow uses disposable hosted Linux jobs, `pull_request` (not a
+privileged base-branch trigger), push and Monday reruns. Only repository read
+permission is requested. Checkout does not persist credentials. The Nix
+bootstrap runs before checkout, with a pinned installer URL and no GitHub
+access token in the Nix configuration. Both actions use full commit IDs. No
+repository secrets, OIDC, private caches, deployment environment, artifact
+uploads, network capabilities, signing or publication jobs. Review action
+source, bootstrap provenance, disk capacity and runner isolation again before
+enabling hosted builds. A local pass does not mean hosted CI ran.
+
+On the weekly run a maintainer must separately check upstream advisories and
+supported versions, including Rustls features, AWS-LC, Ring, bundled roots,
+the provider client, native toolchain, Nix inputs, actions and installer.
+The scheduled build exercises the pins, **not** a vulnerability scan or an
+automatic upgrade. Review changed hashes, rights, notices, build scripts and
+feature graphs in a small change, rerun the tests, and record the disposition.
+Do not release with an unresolved security issue.
+
+Use three distinct, owner-controlled jobs on reviewed immutable inputs only:
+
+* Clean rebuilds on two independent builders per architecture, with no shared
+  outputs. Compare optimized member bytes, inventory and complete tar digests.
+* Isolated host qualification of those exact bytes with synthetic traffic,
+  recovery and failed update drills. Never attach a pull request or its
+  artifacts to a privileged runner. Keep captures and settings private.
+* An explicit release decision after legal, provenance, privacy and security
+  review. Bind approvals and any later signature to qualified digests, not
+  mutable branches. A successful public job cannot promote anything.

@@ -118,6 +118,8 @@ async fn malformed_frames_never_reach_the_backend() {
         ));
     }
     for body in [
+        r#"{"version":1,"command":["lock"]}"#,
+        r#"{"version":1,"command":{"command":"select","node":["auto"]}}"#,
         r#"{"version":1,"version":1,"command":{"command":"lock"}}"#,
         r#"{"version":1,"command":{"command":"lock","command":"status"}}"#,
         r#"{"version":1,"command":{"command":"lock"}} {}"#,
@@ -138,6 +140,33 @@ async fn malformed_frames_never_reach_the_backend() {
         }
     ));
     assert!(recorder.calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn never_translate_positional_or_object_shaped_tags_into_health() {
+    let valid = br#"{ "health": { "lease_remaining_seconds":5, "phase":"re\u0061dy" }, "result":"health" }"#;
+    let frame = [&(valid.len() as u32).to_be_bytes()[..], valid].concat();
+    assert!(matches!(
+        wire::receive::<Response>(&mut frame.as_slice()).await,
+        Ok(Response::Health {
+            health: Health {
+                phase: State::Ready,
+                lease_remaining_seconds: 5
+            }
+        })
+    ));
+    for body in [
+        r#"{"result":"health","health":["ready",5]}"#,
+        r#"{"result":"health","health":{"phase":{"ready":null},"lease_remaining_seconds":5}}"#,
+        r#"{"result":"candidates","candidates":[[7,"example"]]}"#,
+    ] {
+        let frame = [&(body.len() as u32).to_be_bytes()[..], body.as_bytes()].concat();
+        assert!(
+            wire::receive::<Response>(&mut frame.as_slice())
+                .await
+                .is_err()
+        );
+    }
 }
 
 #[tokio::test]

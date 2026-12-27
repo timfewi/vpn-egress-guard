@@ -48,7 +48,9 @@ async fn send<T: Serialize>(s: &mut UnixStream, message: T) -> Result<(), &'stat
     .await
     .map_err(|_| FAILED)?
 }
-async fn read<T: serde::de::DeserializeOwned>(s: &mut UnixStream) -> Result<T, &'static str> {
+async fn read<T: serde::de::DeserializeOwned + Serialize>(
+    s: &mut UnixStream,
+) -> Result<T, &'static str> {
     let envelope: Envelope<T> = wire::receive(s).await?;
     if envelope.version != 1 {
         return Err(FAILED);

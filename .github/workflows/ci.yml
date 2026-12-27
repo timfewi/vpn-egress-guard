@@ -1,0 +1,27 @@
+name: Public checks
+on:
+  pull_request:
+  push:
+  schedule:
+    - cron: '17 6 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  offline-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      # Bootstrap before checkout. No credentials in nix.conf or .git/config.
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+        with:
+          github_access_token: ''
+          install_url: https://releases.nixos.org/nix/nix-2.35.6/install
+          extra_nix_config: |
+            sandbox = true
+            experimental-features = nix-command flakes
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: nix develop --no-update-lock-file --command bash ci/check.sh
