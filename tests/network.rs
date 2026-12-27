@@ -1,0 +1,248 @@
+use serde_json::json;
+use std::{
+    net::IpAddr,
+    sync::atomic::{AtomicU8, Ordering},
+};
+use uuid::Uuid;
+use vpn_egress_guard::{
+    policy::*,
+    routes::{self, Query, Source},
+};
+
+fn links() -> Links {
+    Links {
+        recovery4: "100.77.1.1".parse().unwrap(),
+        recovery6: "fd7a:115c:a1e0::17".parse().unwrap(),
+        bootstrap4: "9.9.9.9".parse().unwrap(),
+        bootstrap6: "2620:fe::fe".parse().unwrap(),
+        transport: vec!["30.1.2.3".parse().unwrap(), "2a00:1:2::3".parse().unwrap()],
+    }
+}
+fn packet(v6: bool) -> Packet {
+    Packet {
+        principal: Principal::Any,
+        link: Link::Tunnel,
+        destination: if v6 { "2600:1:2::3" } else { "20.1.2.3" }.parse().unwrap(),
+        protocol: Transport::Tcp,
+        source_port: 45000,
+        destination_port: 443,
+        forwarded: false,
+        reply: false,
+        established: false,
+    }
+}
+fn accepts(p: &Packet, grant: bool) -> bool {
+    rules(&links()).iter().any(|r| r.permits(p, grant))
+}
+
+#[test]
+fn new_and_existing_packets_require_a_live_tunnel_grant() {
+    for v6 in [true, false] {
+        for existing in [false, true] {
+            for grant in [false, true] {
+                let mut p = packet(v6);
+                p.established = existing;
+                assert_eq!(accepts(&p, grant), grant);
+                p.forwarded = true;
+                assert!(!accepts(&p, grant));
+                p.forwarded = false;
+                p.link = Link::Physical;
+                assert!(!accepts(&p, grant));
+                p.link = Link::Tunnel;
+                for dest in [
+                    "100.77.1.1",
+                    "172.16.0.15",
+                    "10.10.1.2",
+                    "192.168.3.8",
+                    "fd7a:115c:a1e0::17",
+                    "fe80::12",
+                    "ff02::1",
+                    "fd00:1::2",
+                    "::ffff:10.0.0.2",
+                    "2002::1",
+                ] {
+                    p.destination = dest.parse().unwrap();
+                    assert!(!accepts(&p, grant));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn dns_exceptions_bind_to_service_address_interface_and_port() {
+    let l = links();
+    for v6 in [true, false] {
+        for protocol in [Transport::Udp, Transport::Tcp] {
+            let mut p = packet(v6);
+            p.destination_port = 53;
+            p.protocol = protocol;
+            assert!(!accepts(&p, true));
+            p.destination = if v6 { DNS6.into() } else { DNS4.into() };
+            assert!(accepts(&p, true));
+            assert!(!accepts(&p, false));
+            p.principal = Principal::Verifier;
+            assert!(accepts(&p, false));
+            p.link = Link::Physical;
+            p.destination = if v6 {
+                l.bootstrap6.into()
+            } else {
+                l.bootstrap4.into()
+            };
+            assert!(!accepts(&p, true));
+            p.principal = Principal::Transport;
+            assert!(accepts(&p, false));
+            p.destination_port = 853;
+            assert!(!accepts(&p, true));
+            p.destination_port = 53;
+            p.destination = packet(v6).destination;
+            assert!(!accepts(&p, true));
+        }
+    }
+}
+
+#[test]
+fn ssh_requires_authenticated_service_and_exact_reply_tuple_even_when_locked() {
+    for v6 in [false, true] {
+        for client_port in [50000, 50001] {
+            let mut p = packet(v6);
+            p.destination = if v6 {
+                links().recovery6.into()
+            } else {
+                links().recovery4.into()
+            };
+            p.principal = Principal::Recovery;
+            p.source_port = 22;
+            p.destination_port = client_port;
+            p.reply = true;
+            p.established = true;
+            assert!(accepts(&p, false));
+            p.reply = false;
+            assert!(!accepts(&p, true));
+            p.reply = true;
+            p.source_port = 23;
+            assert!(!accepts(&p, true));
+            p.source_port = 22;
+            p.principal = Principal::Any;
+            assert!(!accepts(&p, true));
+            p.principal = Principal::Recovery;
+            p.destination = if v6 {
+                "fd7a:115c:a1e0::19"
+            } else {
+                "100.77.1.9"
+            }
+            .parse()
+            .unwrap();
+            assert!(!accepts(&p, true));
+        }
+    }
+}
+
+#[test]
+fn service_can_only_bootstrap_to_scoped_targets() {
+    let mut l = links();
+    for addr in &l.transport {
+        let mut p = packet(addr.is_ipv6());
+        p.destination = *addr;
+        p.link = Link::Physical;
+        p.principal = Principal::Transport;
+        assert!(accepts(&p, false));
+        p.destination_port = 80;
+        assert!(!accepts(&p, true));
+        p.destination_port = 41641;
+        p.protocol = Transport::Udp;
+        assert!(accepts(&p, false));
+        p.destination = packet(addr.is_ipv6()).destination;
+        assert!(!accepts(&p, true));
+    }
+    l.transport.push("127.0.0.1".parse().unwrap());
+    assert!(rules(&l).is_empty());
+}
+
+#[test]
+fn no_resolver_fallback_even_if_first_server_is_safe() {
+    for value in [
+        "",
+        "search bad.test\nnameserver 100.100.100.100",
+        "nameserver 127.0.0.53",
+        "nameserver 100.100.100.100\nnameserver 9.9.9.9",
+        "nameserver 100.100.100.100 extra",
+        "options rotate",
+    ] {
+        assert!(routes::resolver(value.as_bytes()).is_err());
+    }
+    for ip in [IpAddr::V4(DNS4), IpAddr::V6(DNS6)] {
+        assert_eq!(
+            routes::resolver(format!("# managed\nnameserver {ip}\n").as_bytes()),
+            Ok(ip)
+        );
+    }
+}
+
+struct Kernel(&'static str, AtomicU8);
+impl Source for Kernel {
+    fn stamp(&self) -> Result<Uuid, &'static str> {
+        if self.0 == "loss" {
+            return Err("lost monitor");
+        }
+        Ok(Uuid::from_u128(if self.0 == "changed" {
+            self.1.fetch_add(1, Ordering::SeqCst).into()
+        } else {
+            1
+        }))
+    }
+    async fn read(&self, q: Query) -> Result<Vec<u8>, &'static str> {
+        let rows = match q {
+            Query::Link => {
+                json!([{"ifname":"tailscale0","ifindex":6,"flags":["LOWER_UP",if self.0=="down"{"DOWN"}else{"UP"}]}])
+            }
+            Query::Table(v6) => match self.0 {
+                "subnet" => {
+                    json!([{"dev":"tailscale0","dst":"default","table":52},{"dev":"tailscale0","dst":"21.4.0.0/16","table":52}])
+                }
+                "missing" if v6 => json!([]),
+                _ => json!([{"dev":"tailscale0","dst":"default","table":"52"}]),
+            },
+            Query::Lookup(ip, uid) => {
+                let mut src = if ip.is_ipv6() {
+                    "fd7a:115c:a1e0::4"
+                } else {
+                    "100.77.1.4"
+                };
+                if self.0 == "split" && uid != CONTROLLER && ip.is_ipv4() {
+                    src = "100.77.1.5";
+                }
+                let dev =
+                    if (self.0 == "app" && uid != CONTROLLER) || (self.0 == "dns" && ip == DNS4) {
+                        "uplink0"
+                    } else {
+                        "tailscale0"
+                    };
+                json!([{"dst":ip,"uid":uid,"prefsrc":src,"table":52,"dev":dev}])
+            }
+            Query::Rules(_) => {
+                if self.0 == "uid" {
+                    json!([{"src":"all","table":52,"uidrange":"1-100"}])
+                } else {
+                    json!([{"src":"all","table":52}])
+                }
+            }
+            Query::Resolver => return Ok(b"nameserver 100.100.100.100".to_vec()),
+        };
+        Ok(rows.to_string().into_bytes())
+    }
+}
+#[tokio::test]
+async fn effective_app_verifier_and_dns_paths_must_agree_without_event_loss() {
+    for case in [
+        "ok", "subnet", "missing", "down", "uid", "split", "app", "dns", "loss", "changed",
+    ] {
+        assert_eq!(
+            routes::sample(&Kernel(case, AtomicU8::default()))
+                .await
+                .is_ok(),
+            case == "ok",
+            "{case}"
+        );
+    }
+}

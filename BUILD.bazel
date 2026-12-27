@@ -13,10 +13,12 @@ SUITES = [
     "catalog",
     "executables",
     "lease",
+    "network",
     "profile",
     "provider",
     "tls",
     "transitions",
+    "watch",
 ]
 
 rust_library(
@@ -45,8 +47,9 @@ rust_library(
 rust_binary(
     name = "guard-sim",
     testonly = True,
-    srcs = ["examples/guard-sim.rs"],
+    srcs = ["examples/guard-sim.rs"] + glob(["examples/support/*.rs"]),
     crate_name = "guard_sim",
+    crate_root = "examples/guard-sim.rs",
     edition = "2024",
     version = VERSION,
     deps = [

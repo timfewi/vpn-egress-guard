@@ -6,11 +6,15 @@ pub mod files;
 pub mod lease;
 pub mod local;
 pub mod machine;
+pub mod policy;
 pub mod probe;
+mod process;
 pub mod profile;
 pub mod provider;
+pub mod routes;
 mod strict;
 pub mod tls;
+pub mod watch;
 
 use std::process::ExitCode;
 

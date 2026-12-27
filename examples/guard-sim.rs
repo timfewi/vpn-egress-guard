@@ -1,5 +1,7 @@
 //! Test-only driver. No system adapter, clock, profile or client configuration.
 #![forbid(unsafe_code)]
+#[path = "support/packet.rs"]
+mod packet;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -12,6 +14,13 @@ use vpn_egress_guard::machine::{Decision, Epoch, Machine, State, Ticket};
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Input {
+    Packet {
+        family: u8,
+        actor: packet::Actor,
+        destination: packet::Destination,
+        granted: bool,
+        established: bool,
+    },
     Provider(vpn_egress_guard::provider::Facts),
     Trace {
         events: Vec<Event>,
@@ -132,6 +141,19 @@ fn trace(events: Vec<Event>) -> Result<Vec<State>, ()> {
 
 fn run(input: Input) -> Result<Value, ()> {
     Ok(match input {
+        Input::Packet {
+            family,
+            actor,
+            destination,
+            granted,
+            established,
+        } => json!(packet::decide(
+            family,
+            actor,
+            destination,
+            granted,
+            established
+        )?),
         Input::Provider(facts) => json!(facts.evidence(1, 1, 0).agrees()),
         Input::Lease {
             duration_ms,
