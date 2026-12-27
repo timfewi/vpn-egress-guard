@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+pub mod files;
+pub mod profile;
 pub mod tls;
 
 use std::process::ExitCode;

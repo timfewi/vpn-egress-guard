@@ -1,0 +1,6 @@
+# Syntax example only. Installing this file does not enable networking.
+schema_version = 1
+enabled = false
+provider = "tailscale-mullvad"
+policy = "strict"
+selection = "auto"

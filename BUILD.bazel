@@ -11,6 +11,7 @@ PROGRAMS = [
 
 SUITES = [
     "executables",
+    "profile",
     "tls",
 ]
 
@@ -44,8 +45,12 @@ rust_library(
         normal = True,
         normal_dev = True,
     ),
+    compile_data = ["examples/profile.example.toml"] if suite == "profile" else [],
     crate_root = "tests/" + suite + ".rs",
-    data = PROGRAMS if suite == "executables" else [],
+    data = PROGRAMS if suite in [
+        "executables",
+        "profile",
+    ] else [],
     edition = "2024",
     proc_macro_deps = all_crate_deps(
         proc_macro = True,
