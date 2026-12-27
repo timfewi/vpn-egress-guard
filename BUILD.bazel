@@ -13,6 +13,7 @@ SUITES = [
     "executables",
     "profile",
     "tls",
+    "transitions",
 ]
 
 rust_library(
@@ -37,6 +38,20 @@ rust_library(
     version = VERSION,
     deps = [":vpn_egress_guard"],
 ) for name in PROGRAMS]
+
+rust_binary(
+    name = "guard-sim",
+    testonly = True,
+    srcs = ["examples/guard-sim.rs"],
+    crate_name = "guard_sim",
+    edition = "2024",
+    version = VERSION,
+    deps = [
+        ":vpn_egress_guard",
+        "@crates//:serde",
+        "@crates//:serde_json",
+    ],
+)
 
 [rust_test(
     name = suite + "_test",

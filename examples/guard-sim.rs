@@ -1,0 +1,139 @@
+//! Test-only driver. No system adapter, clock, profile or client configuration.
+#![forbid(unsafe_code)]
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    io::{self, Read},
+    process::ExitCode,
+};
+use vpn_egress_guard::machine::{Decision, Epoch, Machine, State, Ticket};
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum Input {
+    Trace { events: Vec<Event> },
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Event {
+    Select,
+    Begin,
+    Pass,
+    Mismatch,
+    Late,
+    SelectCloseFailed,
+    Lock,
+    Restart,
+    Resume,
+    Expire,
+}
+
+#[derive(Default)]
+struct Recorder {
+    closes: Vec<Epoch>,
+    submissions: Vec<Ticket>,
+}
+impl Recorder {
+    fn close(&mut self, machine: &mut Machine<()>, epoch: Epoch, success: bool) {
+        self.closes.push(epoch);
+        machine.confirm_close(epoch, success);
+    }
+}
+
+fn trace(events: Vec<Event>) -> Result<Vec<State>, ()> {
+    if events.len() > 1024 {
+        return Err(());
+    }
+    let mut machine = Machine::default();
+    let mut recorder = Recorder::default();
+    let initial = machine.epoch();
+    recorder.close(&mut machine, initial, true);
+    let mut current = None;
+    let mut stale = None;
+    let mut now = 0;
+    let mut states = vec![];
+    for event in events {
+        if matches!(
+            event,
+            Event::Select
+                | Event::SelectCloseFailed
+                | Event::Lock
+                | Event::Restart
+                | Event::Resume
+                | Event::Expire
+                | Event::Begin
+        ) {
+            stale = current.take().or(stale);
+        }
+        match event {
+            Event::Select | Event::SelectCloseFailed => {
+                if let Some(close) = machine.select() {
+                    recorder.close(&mut machine, close, matches!(event, Event::Select));
+                }
+            }
+            Event::Begin => match machine.begin((), now) {
+                Ok(ticket) => current = Some(ticket),
+                Err(close) => recorder.close(&mut machine, close, true),
+            },
+            Event::Pass | Event::Late | Event::Mismatch => {
+                let request = if matches!(event, Event::Late) {
+                    stale
+                } else {
+                    current.take()
+                };
+                if let Some(ticket) = request {
+                    stale = Some(ticket);
+                    match machine.observe(ticket, &(), !matches!(event, Event::Mismatch), now) {
+                        Decision::Ignore => (),
+                        Decision::Close(epoch) => recorder.close(&mut machine, epoch, true),
+                        Decision::Submit(write) => {
+                            recorder.submissions.push(write);
+                            if let Err(epoch) = machine.confirm_grant(write, Some(now + 8000), now)
+                            {
+                                recorder.close(&mut machine, epoch, true);
+                            }
+                        }
+                    }
+                } else if matches!(event, Event::Mismatch) {
+                    let close = machine.lock();
+                    recorder.close(&mut machine, close, true);
+                }
+            }
+            Event::Lock | Event::Restart | Event::Resume | Event::Expire => {
+                let close = match event {
+                    Event::Restart | Event::Resume => machine.restart(),
+                    Event::Expire => {
+                        now = machine.deadline().unwrap_or(now);
+                        machine.expire(now).unwrap_or_else(|| machine.lock())
+                    }
+                    _ => machine.lock(),
+                };
+                recorder.close(&mut machine, close, true);
+            }
+        }
+        states.push(machine.state(now));
+        now += 1;
+    }
+    Ok(states)
+}
+
+fn run(input: Input) -> Result<Value, ()> {
+    Ok(match input {
+        Input::Trace { events } => json!(trace(events)?),
+    })
+}
+
+fn main() -> ExitCode {
+    let mut bytes = Vec::new();
+    if io::stdin().take(65537).read_to_end(&mut bytes).is_err() || bytes.len() > 65536 {
+        return ExitCode::FAILURE;
+    }
+    match serde_json::from_slice(&bytes).map_err(|_| ()).and_then(run) {
+        Ok(result) => {
+            println!("{result}");
+            ExitCode::SUCCESS
+        }
+        Err(()) => ExitCode::FAILURE,
+    }
+}

@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod files;
+pub mod machine;
 pub mod profile;
 pub mod tls;
 
