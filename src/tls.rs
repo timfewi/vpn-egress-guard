@@ -15,11 +15,17 @@ pub fn production_config() -> ClientConfig {
         .with_no_client_auth()
 }
 
-pub fn https_client(source: IpAddr) -> reqwest::Result<reqwest::Client> {
+pub(crate) fn https_client(
+    source: IpAddr,
+    name: &str,
+    target: std::net::SocketAddr,
+) -> reqwest::Result<reqwest::Client> {
     reqwest::Client::builder()
         .tls_backend_preconfigured(production_config())
         .tls_sslkeylogfile(false)
         .https_only(true)
+        .resolve(name, target)
+        .interface("tailscale0")
         .local_address(source)
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())

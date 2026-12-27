@@ -12,6 +12,7 @@ use vpn_egress_guard::machine::{Decision, Epoch, Machine, State, Ticket};
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Input {
+    Provider(vpn_egress_guard::provider::Facts),
     Trace {
         events: Vec<Event>,
     },
@@ -131,6 +132,7 @@ fn trace(events: Vec<Event>) -> Result<Vec<State>, ()> {
 
 fn run(input: Input) -> Result<Value, ()> {
     Ok(match input {
+        Input::Provider(facts) => json!(facts.evidence(1, 1, 0).agrees()),
         Input::Lease {
             duration_ms,
             queue_ms,

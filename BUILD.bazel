@@ -10,9 +10,11 @@ PROGRAMS = [
 ]
 
 SUITES = [
+    "catalog",
     "executables",
     "lease",
     "profile",
+    "provider",
     "tls",
     "transitions",
 ]

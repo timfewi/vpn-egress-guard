@@ -1,0 +1,176 @@
+use serde_json::json;
+use std::{
+    collections::BTreeSet,
+    sync::{
+        Mutex,
+        atomic::{AtomicU8, Ordering},
+    },
+    time::Duration,
+};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use vpn_egress_guard::{
+    catalog::{Action, Local},
+    local,
+    probe::{Family, Query, Reply, Web},
+    profile::Intent,
+    provider::{self, Routes},
+};
+
+struct Api(AtomicU8);
+impl Local for Api {
+    async fn exchange(&self, action: Action) -> Result<Vec<u8>, &'static str> {
+        let name = if self.0.load(Ordering::SeqCst) == 0 {
+            "r-a"
+        } else {
+            "r-b"
+        };
+        let data = match action {
+            Action::Status => {
+                json!({"Version":"1.104.4","BackendState":"Running", "Peer":{"test":{"ID":"node1","DNSName":format!("{name}.mullvad.ts.net."),"Online":true,"ExitNodeOption":true}}, "ExitNodeStatus":{"ID":"node1","Online":true}})
+            }
+            Action::Prefs => {
+                json!({"ExitNodeID":"node1","ExitNodeIP":"","ExitNodeAllowLANAccess":false,"CorpDNS":true})
+            }
+            Action::Patch(_) => panic!("verification must never mutate preferences"),
+        };
+        Ok(data.to_string().into_bytes())
+    }
+}
+struct Paths(AtomicU8);
+impl Routes for Paths {
+    type Path = u8;
+    async fn sample(&self) -> Result<u8, &'static str> {
+        Ok(self.0.load(Ordering::SeqCst))
+    }
+}
+
+struct Service {
+    damage: &'static str,
+    nonces: Mutex<BTreeSet<String>>,
+}
+impl Web for Service {
+    async fn get(&self, family: Family, query: Query) -> Result<Reply, &'static str> {
+        let mut status = 200;
+        // Synthetically constructed public-shaped responses, never dialled.
+        let ip = if family == Family::V4 {
+            "51.251.251.253"
+        } else {
+            "2a00:100:100::123"
+        };
+        let body=match query {
+            Query::Provider => {
+                let relay=match self.damage {"relay"=>"r-z","split" if family==Family::V6=>"r-b",_=>"r-a"};
+                json!({"ip":ip,"mullvad_exit_ip":self.damage!="exit","mullvad_exit_ip_hostname":relay}).to_string()
+            }
+            Query::Independent if family==Family::V6 => match self.damage {
+                "partial"=>return Err("no IPv6"), "wrong"=>"2a00:100:100::124".into(),
+                "family"=>"51.251.251.253".into(), "timeout"=>std::future::pending().await,
+                "size"=>"x".repeat(16_385),"redirect"=>{status=302;ip.to_string()},_=>ip.to_string(),
+            },
+            Query::Independent=>ip.into(),
+            Query::Config=>json!({"dns_leak_domain":if self.damage=="suffix" {"dnsleak.example.mullvad.net.invalid"}else{"dnsleak.test.mullvad.net"}}).to_string(),
+            Query::Dns(name)=>{
+                assert!(name.ends_with(".dnsleak.test.mullvad.net"));
+                assert!(self.nonces.lock().unwrap().insert(name));
+                match self.damage {
+                    "parse"=>"[".into(), "empty"=>"[]".into(), "private"=>r#"[{"ip":"127.0.0.1","mullvad_dns":true,"mullvad_dns_hostname":"bridge"}]"#.into(),
+                    _=>json!([{"ip":ip,"mullvad_dns":self.damage!="untrusted" || family==Family::V4,"mullvad_dns_hostname":"other-resolver"}]).to_string(),
+                }
+            }
+        };
+        Ok(Reply {
+            status,
+            body: body.into_bytes(),
+        })
+    }
+}
+
+async fn approves(damage: &'static str) -> bool {
+    let api = Api(AtomicU8::default());
+    let paths = Paths(AtomicU8::default());
+    let intent = Intent::Pinned("node1".into());
+    let web = Service {
+        damage,
+        nonces: Mutex::default(),
+    };
+    let before = provider::snapshot(&api, &paths, &intent).await.unwrap();
+    if damage == "routes" {
+        paths.0.store(1, Ordering::SeqCst);
+    }
+    if damage == "rotation" {
+        api.0.store(1, Ordering::SeqCst);
+    }
+    let Ok((_, facts)) = provider::inspect(&api, &paths, &intent, &web, &before).await else {
+        return false;
+    };
+    assert_eq!(web.nonces.lock().unwrap().len(), 6);
+    facts.evidence(12, 12, 100).agrees()
+}
+
+#[tokio::test]
+async fn only_consistent_observations_can_agree() {
+    assert!(approves("").await);
+    for failure in [
+        "relay",
+        "split",
+        "exit",
+        "partial",
+        "wrong",
+        "family",
+        "size",
+        "redirect",
+        "suffix",
+        "parse",
+        "empty",
+        "private",
+        "untrusted",
+        "routes",
+        "rotation",
+    ] {
+        assert!(!approves(failure).await, "{failure}");
+    }
+}
+
+#[tokio::test]
+async fn stalled_observer_cannot_hold_verification() {
+    assert!(
+        !tokio::time::timeout(Duration::from_secs(4), approves("timeout"))
+            .await
+            .unwrap()
+    );
+}
+
+#[tokio::test]
+async fn actual_http_codec_limits_chunked_failed_and_malformed_replies() {
+    for (reply, success) in [
+        (
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\n\r\n".to_owned(),
+            true,
+        ),
+        (
+            "HTTP/1.1 403 Forbidden\r\nContent-Length: 2\r\n\r\n{}".into(),
+            false,
+        ),
+        ("broken\r\n".into(), false),
+        (
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: 1048577\r\n\r\n{}",
+                "a".repeat(1_048_577)
+            ),
+            false,
+        ),
+    ] {
+        let (client, mut peer) = tokio::io::duplex(8192);
+        let server = async move {
+            let mut request = [0; 512];
+            let n = peer.read(&mut request).await.unwrap();
+            assert!(request[..n].starts_with(b"GET /localapi/v0/status HTTP/1.1\r\n"));
+            let _ = peer.write_all(reply.as_bytes()).await;
+        };
+        let (_, response) = tokio::join!(server, local::http(client, Action::Status));
+        assert_eq!(response.is_ok(), success);
+        if success {
+            assert_eq!(response.unwrap(), b"{}");
+        }
+    }
+}

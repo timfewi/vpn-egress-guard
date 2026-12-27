@@ -1,0 +1,211 @@
+use serde_json::{Value, json};
+use std::sync::Mutex;
+use vpn_egress_guard::{
+    catalog::{Action, Catalog, Local, apply, current},
+    profile::Intent,
+};
+
+struct Fake {
+    status: Vec<u8>,
+    prefs: Value,
+    calls: Mutex<Vec<&'static str>>,
+}
+
+fn report() -> Value {
+    json!({"BackendState":"Running", "Version":"1.104.6",
+        "Peer":{"slot":{"ID":"fixture7", "DNSName":"Lake-9.Mullvad.ts.net.", "Online":true, "ExitNodeOption":true}},
+        "ExitNodeStatus":{"Online":true,"ID":"fixture7"}})
+}
+fn pin() -> Intent {
+    Intent::Pinned("fixture7".into())
+}
+fn prefs(auto: bool) -> Value {
+    let mut value = json!({"CorpDNS":true,"ExitNodeAllowLANAccess":false,"ExitNodeIP":"","ExitNodeID":"fixture7"});
+    if auto {
+        value["AutoExitNode"] = json!("any");
+        value["ExitNodeID"] = json!("auto:any");
+    }
+    value
+}
+fn fake(data: Value, auto: bool) -> Fake {
+    Fake {
+        status: data.to_string().into_bytes(),
+        prefs: prefs(auto),
+        calls: Mutex::default(),
+    }
+}
+impl Local for Fake {
+    async fn exchange(&self, action: Action) -> Result<Vec<u8>, &'static str> {
+        let mut calls = self.calls.lock().unwrap();
+        let body = action.body();
+        match action {
+            Action::Status => {
+                assert!(body.is_empty());
+                calls.push("status");
+                Ok(self.status.clone())
+            }
+            Action::Prefs => {
+                assert!(body.is_empty());
+                calls.push("prefs");
+                Ok(self.prefs.to_string().into_bytes())
+            }
+            Action::Patch(intent) => {
+                calls.push("patch");
+                let automatic = matches!(intent, Intent::Auto);
+                assert_eq!(
+                    serde_json::from_slice::<Value>(&body).unwrap(),
+                    json!({
+                        "ExitNodeID": if automatic { "" } else { "fixture7" },
+                        "ExitNodeIP": "", "CorpDNS": true, "ExitNodeAllowLANAccess": false,
+                        "AutoExitNode": if automatic { "any" } else { "" },
+                        "ExitNodeIPSet": true, "ExitNodeIDSet": true, "CorpDNSSet": true,
+                        "AutoExitNodeSet": automatic, "ExitNodeAllowLANAccessSet": true
+                    })
+                );
+                Ok(prefs(automatic).to_string().into_bytes())
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn only_continuous_identities_keep_handles() {
+    let mut catalog = Catalog::default();
+    let api = fake(report(), false);
+    let first = catalog.refresh(&api).await.unwrap();
+    let handle = first[0].handle;
+    assert_ne!(handle, 0);
+    assert_eq!(
+        serde_json::to_value(&first).unwrap(),
+        json!([{"handle":handle,"name":"lake-9.mullvad.ts.net"}])
+    );
+    let expected = catalog.by_handle(handle).unwrap();
+    assert_eq!(expected.relay, "lake-9");
+    for key in ["LaKe-9", "lake-9.mullvad.ts.net."] {
+        assert!(catalog.by_name(key).unwrap() == expected);
+    }
+    for key in ["lake", "lake-9..", "lake-9.mullvad.ts.net.invalid"] {
+        assert!(catalog.by_name(key).is_none());
+    }
+    assert!(first == catalog.refresh(&api).await.unwrap());
+    apply(&api, &pin(), Some(&expected)).await.unwrap();
+    for (field, value) in [
+        ("ID", json!("fixture8")),
+        ("DNSName", json!("hill.mullvad.ts.net")),
+        ("Online", json!(false)),
+        ("ExitNodeOption", json!(false)),
+    ] {
+        let mut changed = report();
+        changed["Peer"]["slot"][field] = value;
+        let changed = fake(changed, false);
+        assert!(apply(&changed, &pin(), Some(&expected)).await.is_err());
+        assert_eq!(*changed.calls.lock().unwrap(), ["status"]);
+    }
+    let mut renamed = report();
+    renamed["Peer"]["slot"]["DNSName"] = json!("forest.mullvad.ts.net");
+    let second = catalog.refresh(&fake(renamed, false)).await.unwrap();
+    assert!(catalog.by_handle(handle).is_none());
+    assert!(second[0].handle > handle);
+    assert!(catalog.refresh(&fake(Value::Null, false)).await.is_err());
+    assert!(catalog.by_handle(second[0].handle).is_none());
+    assert!(catalog.by_name("forest").is_none());
+    assert!(catalog.refresh(&api).await.unwrap()[0].handle > second[0].handle);
+}
+
+#[tokio::test]
+async fn malformed_and_oversized_data_revoke() {
+    let mut catalog = Catalog::default();
+    let mut api = fake(report(), true);
+    api.status.resize(1024 * 1024, b' ');
+    assert!(catalog.refresh(&api).await.is_ok());
+    api.status.push(b' ');
+    assert!(catalog.refresh(&api).await.is_err());
+    assert!(catalog.by_name("lake-9").is_none());
+    for entries in [
+        r#""a":{"ID":"p"},"\u0061":{"ID":"q"}"#,
+        r#""a":{"ID":"p"},"b":{"ID":"p"}"#,
+        r#""a":{"ID":"p","ID":"q"}"#,
+        r#""a":{"ID":""}"#,
+        r#""a":["p","",true,true]"#,
+    ] {
+        api.status =
+            format!(r#"{{"Version":"1.102.3","BackendState":"Running","Peer":{{{entries}}}}}"#)
+                .into_bytes();
+        assert!(catalog.refresh(&api).await.is_err());
+    }
+    for version in ["1.102.2", "1.104.03", "1.106.+5", "1.106.4", "1.108.7"] {
+        let mut data = report();
+        data["Version"] = json!(version);
+        assert!(catalog.refresh(&fake(data, true)).await.is_err());
+    }
+}
+
+#[tokio::test]
+async fn automatic_requires_trusted_offer_and_online_match() {
+    for dns in [
+        "a.b.mullvad.ts.net",
+        "a.mullvad.ts.net.invalid",
+        "a_.mullvad.ts.net",
+        "-a.mullvad.ts.net",
+        "a.mullvad.ts.net..",
+        "mullvad.ts.net",
+    ] {
+        let mut data = report();
+        data["Peer"]["slot"]["DNSName"] = json!(dns);
+        let api = fake(data, true);
+        assert!(apply(&api, &Intent::Auto, None).await.is_err());
+        assert_eq!(*api.calls.lock().unwrap(), ["status"]);
+        assert!(current(&api, &Intent::Auto).await.is_err());
+    }
+    for (key, value) in [
+        ("BackendState", json!("Stopped")),
+        ("ExitNodeStatus", Value::Null),
+        ("ExitNodeStatus", json!({"ID":"fixture7","Online":false})),
+        ("ExitNodeStatus", json!({"ID":"other","Online":true})),
+    ] {
+        let mut data = report();
+        data[key] = value;
+        assert!(current(&fake(data, true), &Intent::Auto).await.is_err());
+    }
+}
+
+#[tokio::test]
+async fn masked_writes_need_independent_safe_readback() {
+    for (intent, auto) in [(pin(), false), (Intent::Auto, true)] {
+        let ok = fake(report(), auto);
+        apply(&ok, &intent, None).await.unwrap();
+        assert_eq!(*ok.calls.lock().unwrap(), ["status", "patch", "prefs"]);
+        for (field, value) in [
+            ("CorpDNS", json!(false)),
+            ("ExitNodeAllowLANAccess", json!(true)),
+            ("ExitNodeIP", json!("192.0.2.1")),
+            ("AutoExitNode", json!("wrong")),
+            ("ExitNodeID", json!("different")),
+            ("CorpDNS", Value::Null),
+        ] {
+            let mut api = fake(report(), auto);
+            api.prefs[field] = value;
+            assert!(apply(&api, &intent, None).await.is_err());
+            assert_eq!(*api.calls.lock().unwrap(), ["status", "patch", "prefs"]);
+            assert!(current(&api, &intent).await.is_err());
+        }
+    }
+}
+
+#[tokio::test]
+async fn snapshot_excludes_counters_but_binds_version_and_preferences() {
+    let mut data = report();
+    let baseline = current(&fake(data.clone(), true), &Intent::Auto)
+        .await
+        .unwrap();
+    data["Peer"]["slot"]["RxBytes"] = json!(99);
+    assert!(
+        baseline
+            == current(&fake(data.clone(), true), &Intent::Auto)
+                .await
+                .unwrap()
+    );
+    assert!(baseline != current(&fake(data.clone(), false), &pin()).await.unwrap());
+    data["Version"] = json!("1.106.7");
+    assert!(baseline != current(&fake(data, true), &Intent::Auto).await.unwrap());
+}

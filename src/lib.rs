@@ -1,12 +1,25 @@
 #![forbid(unsafe_code)]
 
+pub mod address;
+pub mod catalog;
 pub mod files;
 pub mod lease;
+pub mod local;
 pub mod machine;
+pub mod probe;
 pub mod profile;
+pub mod provider;
+mod strict;
 pub mod tls;
 
 use std::process::ExitCode;
+
+/// A serde struct can also decode a positional sequence. Wire objects cannot.
+pub(crate) fn object<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, &'static str> {
+    serde_json::from_slice::<strict::Object<T>>(bytes)
+        .map(|o| o.0)
+        .map_err(|_| "invalid object")
+}
 
 /// Handle informational requests before touching any runtime resource.
 pub fn entry(name: &str, run: fn(&[String]) -> Result<(), &'static str>) -> ExitCode {
