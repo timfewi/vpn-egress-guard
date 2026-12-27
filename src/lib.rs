@@ -2,6 +2,9 @@
 
 pub mod address;
 pub mod catalog;
+pub mod cli;
+pub mod control;
+pub mod daemon;
 pub mod files;
 pub mod lease;
 pub mod local;
@@ -14,6 +17,7 @@ pub mod profile;
 pub mod provider;
 pub mod render;
 pub mod routes;
+pub mod status;
 mod strict;
 pub mod tls;
 pub mod watch;

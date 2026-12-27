@@ -65,6 +65,17 @@ impl<S: Eq> Default for Machine<S> {
 }
 
 impl<S: Eq> Machine<S> {
+    /// Begin from the unpredictable session supplied by the authenticated
+    /// writer. Still requires explicit confirmation of the initial close.
+    pub fn with_session(session: Uuid) -> Self {
+        Self {
+            epoch: Epoch {
+                session,
+                generation: 0,
+            },
+            ..Self::default()
+        }
+    }
     pub fn epoch(&self) -> Epoch {
         self.epoch
     }

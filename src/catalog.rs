@@ -244,6 +244,15 @@ pub async fn apply(
     intent: &Intent,
     expected: Option<&Exit>,
 ) -> Result<(), &'static str> {
+    apply_if(api, intent, expected, || true).await
+}
+
+pub async fn apply_if(
+    api: &impl Local,
+    intent: &Intent,
+    expected: Option<&Exit>,
+    still_authorized: impl FnOnce() -> bool,
+) -> Result<(), &'static str> {
     let Offers(exits) = report(api).await?.offers;
     let eligible = match intent {
         Intent::Auto => expected.is_none() && !exits.is_empty(),
@@ -251,7 +260,7 @@ pub async fn apply(
             .iter()
             .any(|e| e.id == *id && expected.is_none_or(|x| x == e)),
     };
-    if !eligible {
+    if !eligible || !still_authorized() {
         return Err(UNAVAILABLE);
     }
     checked_prefs(api, Action::Patch(intent.clone()), intent).await?;

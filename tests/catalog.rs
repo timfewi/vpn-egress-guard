@@ -69,6 +69,17 @@ impl Local for Fake {
 }
 
 #[tokio::test]
+async fn lost_authority_after_discovery_prevents_mutation() {
+    let api = fake(report(), false);
+    assert!(
+        vpn_egress_guard::catalog::apply_if(&api, &pin(), None, || false)
+            .await
+            .is_err()
+    );
+    assert_eq!(*api.calls.lock().unwrap(), ["status"]);
+}
+
+#[tokio::test]
 async fn only_continuous_identities_keep_handles() {
     let mut catalog = Catalog::default();
     let api = fake(report(), false);

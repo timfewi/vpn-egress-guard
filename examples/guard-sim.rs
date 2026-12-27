@@ -14,6 +14,14 @@ use vpn_egress_guard::machine::{Decision, Epoch, Machine, State, Ticket};
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Input {
+    Authorize {
+        role: vpn_egress_guard::control::Role,
+        operation: vpn_egress_guard::control::Operation,
+    },
+    Status {
+        same_boot: bool,
+        remaining_ms: u64,
+    },
     Worker {
         caller: String,
         session: u64,
@@ -152,6 +160,15 @@ fn trace(events: Vec<Event>) -> Result<Vec<State>, ()> {
 
 fn run(input: Input) -> Result<Value, ()> {
     Ok(match input {
+        Input::Authorize { role, operation } => {
+            json!(vpn_egress_guard::control::authorize(role, operation))
+        }
+        Input::Status {
+            same_boot,
+            remaining_ms,
+        } => {
+            json!({"state":vpn_egress_guard::status::evaluate(State::Ready,same_boot,remaining_ms)})
+        }
         Input::Worker {
             caller,
             session,
