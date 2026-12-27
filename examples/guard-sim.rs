@@ -14,6 +14,17 @@ use vpn_egress_guard::machine::{Decision, Epoch, Machine, State, Ticket};
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Input {
+    Worker {
+        caller: String,
+        session: u64,
+        current_session: u64,
+        generation: u64,
+        current_generation: u64,
+        profile: String,
+        active_profile: String,
+        remaining_ms: u64,
+        ttl_ms: u64,
+    },
     Packet {
         family: u8,
         actor: packet::Actor,
@@ -141,6 +152,34 @@ fn trace(events: Vec<Event>) -> Result<Vec<State>, ()> {
 
 fn run(input: Input) -> Result<Value, ()> {
     Ok(match input {
+        Input::Worker {
+            caller,
+            session,
+            current_session,
+            generation,
+            current_generation,
+            profile,
+            active_profile,
+            remaining_ms,
+            ttl_ms,
+        } => {
+            use vpn_egress_guard::worker::{Scope, admitted};
+            json!(admitted(
+                caller == "controller",
+                Scope {
+                    session,
+                    generation,
+                    profile
+                },
+                Scope {
+                    session: current_session,
+                    generation: current_generation,
+                    profile: active_profile
+                },
+                ttl_ms,
+                remaining_ms
+            ))
+        }
         Input::Packet {
             family,
             actor,

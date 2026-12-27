@@ -1,0 +1,89 @@
+//! Inert single-batch descriptions. Rendering does not authorize or apply changes.
+use crate::address::{ALLOW6, DENY4, DENY6};
+use crate::policy::{
+    CONTROLLER, Flow, Link, Links, Principal, Rule, TUNNEL, Target, UPLINK, rules,
+};
+use std::fmt::Write;
+
+const CLOSED: &str = "add table inet vpn_guard\n\
+    delete table inet vpn_guard\n\
+    add table inet vpn_guard\n\
+    add chain inet vpn_guard output { type filter hook output priority 10; policy drop; }\n\
+    add chain inet vpn_guard forward { type filter hook forward priority 10; policy drop; }\n\
+    add set inet vpn_guard lease { type iface_index; flags timeout; }\n";
+
+fn predicate(row: Rule) -> String {
+    let name = match row.link {
+        Link::Local => "lo",
+        Link::Physical => UPLINK,
+        Link::Tunnel => TUNNEL,
+    };
+    let mut text = format!("meta oifname \"{name}\"");
+    if row.leased {
+        text.push_str(" meta oif @lease");
+    }
+    match row.who {
+        Principal::Any | Principal::Kernel => {}
+        Principal::Verifier => write!(text, " meta skuid {CONTROLLER}").unwrap(),
+        Principal::Transport => {
+            text.push_str(" meta skuid 0 socket cgroupv2 level 1 \"vpntransport.slice\"")
+        }
+        Principal::Recovery => {
+            text.push_str(" meta skuid 0 socket cgroupv2 level 1 \"vpnrecovery.slice\"")
+        }
+    }
+    text.push_str(if row.v6 { " ip6 daddr " } else { " ip daddr " });
+    match row.target {
+        Target::Loopback => text.push_str(if row.v6 { "::1" } else { "127.0.0.0/8" }),
+        Target::Exact(ip) => write!(text, "{ip}").unwrap(),
+        Target::Neighbour => text.push_str("{ fe80::/10, ff02::/16 }"),
+        Target::Global => {
+            let denied = if row.v6 {
+                write!(text, "{ALLOW6} ip6 daddr ").unwrap();
+                DENY6
+            } else {
+                DENY4
+            };
+            write!(text, "!= {{ {} }}", denied.join(", ")).unwrap();
+        }
+    }
+    match row.flow {
+        Flow::Tcp(port) => write!(text, " tcp dport {port}").unwrap(),
+        Flow::Udp(port) => write!(text, " udp dport {port}").unwrap(),
+        Flow::SshReply => text.push_str(" tcp sport 22 ct direction reply ct state established"),
+        Flow::NeighbourDiscovery => text.push_str(" ip6 hoplimit 255 icmpv6 type { 135, 136 }"),
+        Flow::Data => text.push_str(" meta l4proto { tcp, udp } th dport != { 53, 853 }"),
+    }
+    text
+}
+
+/// Replacing the table also removes every previous lease, even with valid wiring.
+pub fn base(links: Option<&Links>) -> Result<String, &'static str> {
+    let mut batch = CLOSED.to_owned();
+    if let Some(links) = links {
+        if !links.valid() {
+            return Err("invalid links");
+        }
+        for (i, row) in rules(links).into_iter().enumerate() {
+            writeln!(
+                batch,
+                "add rule inet vpn_guard output {} accept comment \"guard-{i}\"",
+                predicate(row)
+            )
+            .unwrap();
+        }
+    }
+    Ok(batch)
+}
+
+/// The caller must already have budgeted and rounded down to whole seconds.
+pub fn grant(index: u32, ttl_ms: u64) -> Result<String, &'static str> {
+    if index <= 1 || !(1000..=8000).contains(&ttl_ms) || !ttl_ms.is_multiple_of(1000) {
+        return Err("invalid lease");
+    }
+    Ok(format!(
+        "flush set inet vpn_guard lease\n\
+         add element inet vpn_guard lease {{ {index} timeout {}s }}\n",
+        ttl_ms / 1000
+    ))
+}

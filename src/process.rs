@@ -8,6 +8,7 @@ use tokio::{
 
 pub(crate) enum Tool {
     Ip,
+    Nft,
 }
 
 /// Writers must await the result under the same exclusive owner, including
@@ -22,6 +23,7 @@ pub(crate) async fn invoke(
     const FAILED: &str = "system transaction failed";
     let program = match tool {
         Tool::Ip => "/run/current-system/sw/bin/ip",
+        Tool::Nft => "/run/current-system/sw/bin/nft",
     };
     let mut child = Command::new(program)
         .args(args)

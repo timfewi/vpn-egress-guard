@@ -16,9 +16,11 @@ SUITES = [
     "network",
     "profile",
     "provider",
+    "render",
     "tls",
     "transitions",
     "watch",
+    "worker",
 ]
 
 rust_library(

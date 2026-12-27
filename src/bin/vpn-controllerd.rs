@@ -1,5 +1,11 @@
 #![forbid(unsafe_code)]
 
 fn main() -> std::process::ExitCode {
-    vpn_egress_guard::entry("vpn-controllerd", |_| Err("unavailable"))
+    vpn_egress_guard::entry("vpn-controllerd", |args| {
+        if args == ["--network-worker"] {
+            vpn_egress_guard::writer_service::worker()
+        } else {
+            Err("unavailable")
+        }
+    })
 }
