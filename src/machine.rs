@@ -1,4 +1,5 @@
 //! Pure decision core. Every privileged effect must be acknowledged separately.
+use crate::lease;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -165,7 +166,7 @@ impl<S: Eq> Machine<S> {
         if !approved
             || self.snapshot.as_ref() != Some(after)
             || self.expired(now)
-            || now < ticket.start_ms
+            || lease::remaining(ticket.start_ms, now) == 0
         {
             return Decision::Close(self.lock());
         }
@@ -184,7 +185,11 @@ impl<S: Eq> Machine<S> {
         let Some(end) = until else {
             return Err(self.lock());
         };
-        if self.writing != Some(ticket) || self.expired(now) || now < ticket.start_ms || end <= now
+        if self.writing != Some(ticket)
+            || self.expired(now)
+            || now < ticket.start_ms
+            || end <= now
+            || lease::deadline(ticket.start_ms).is_none_or(|limit| end > limit)
         {
             return Err(self.lock());
         }

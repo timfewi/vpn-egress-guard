@@ -11,6 +11,7 @@ PROGRAMS = [
 
 SUITES = [
     "executables",
+    "lease",
     "profile",
     "tls",
     "transitions",
@@ -60,10 +61,11 @@ rust_binary(
         normal = True,
         normal_dev = True,
     ),
-    compile_data = ["examples/profile.example.toml"] if suite == "profile" else [],
+    compile_data = ["examples/profile.example.toml"] if suite == "profile" else ["examples/evidence.json"] if suite == "lease" else [],
     crate_root = "tests/" + suite + ".rs",
     data = PROGRAMS if suite in [
         "executables",
+        "lease",
         "profile",
     ] else [],
     edition = "2024",

@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use vpn_egress_guard::profile;
+use vpn_egress_guard::{lease, profile};
 
 fn run(args: &[String]) -> Result<(), &'static str> {
     let args: Vec<_> = args.iter().map(String::as_str).collect();
@@ -8,6 +8,17 @@ fn run(args: &[String]) -> Result<(), &'static str> {
         ["profile", "validate", "--offline", path] => {
             profile::validate(path.as_ref())?;
             println!("valid");
+            Ok(())
+        }
+        ["explain", "--offline", path] => {
+            println!(
+                "{}",
+                if lease::explain(path.as_ref())? {
+                    "ready"
+                } else {
+                    "locked"
+                }
+            );
             Ok(())
         }
         _ => Err("unavailable"),

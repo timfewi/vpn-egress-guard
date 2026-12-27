@@ -1,0 +1,11 @@
+{
+  "ipv4": true,
+  "ipv6": true,
+  "dns": true,
+  "reachable": true,
+  "identity": true,
+  "routes": true,
+  "generation": 12,
+  "observed_generation": 12,
+  "age_ms": 9999
+}

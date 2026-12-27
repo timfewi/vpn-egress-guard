@@ -6,12 +6,20 @@ use std::{
     io::{self, Read},
     process::ExitCode,
 };
+use vpn_egress_guard::lease;
 use vpn_egress_guard::machine::{Decision, Epoch, Machine, State, Ticket};
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Input {
-    Trace { events: Vec<Event> },
+    Trace {
+        events: Vec<Event>,
+    },
+    Lease {
+        duration_ms: u64,
+        queue_ms: u64,
+        budget_ms: u64,
+    },
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -89,8 +97,11 @@ fn trace(events: Vec<Event>) -> Result<Vec<State>, ()> {
                         Decision::Close(epoch) => recorder.close(&mut machine, epoch, true),
                         Decision::Submit(write) => {
                             recorder.submissions.push(write);
-                            if let Err(epoch) = machine.confirm_grant(write, Some(now + 8000), now)
-                            {
+                            if let Err(epoch) = machine.confirm_grant(
+                                write,
+                                now.checked_add(lease::remaining(write.start_ms, now)),
+                                now,
+                            ) {
                                 recorder.close(&mut machine, epoch, true);
                             }
                         }
@@ -120,6 +131,11 @@ fn trace(events: Vec<Event>) -> Result<Vec<State>, ()> {
 
 fn run(input: Input) -> Result<Value, ()> {
     Ok(match input {
+        Input::Lease {
+            duration_ms,
+            queue_ms,
+            budget_ms,
+        } => json!(lease::allowance(duration_ms, queue_ms, budget_ms)),
         Input::Trace { events } => json!(trace(events)?),
     })
 }
