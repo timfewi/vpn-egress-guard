@@ -1,5 +1,6 @@
 load("@crates//:defs.bzl", "aliases", "all_crate_deps")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
+load("//build:release.bzl", "release_archive")
 
 VERSION = "0.1.0"
 
@@ -101,4 +102,27 @@ rust_binary(
 test_suite(
     name = "fast_tests",
     tests = [":" + suite + "_test" for suite in SUITES],
+)
+
+release_archive(
+    name = "release_bundle",
+    crates = "Cargo.Bazel.lock",
+    example = "examples/profile.example.toml",
+    flake = "flake.lock",
+    lock = "Cargo.lock",
+    manifest = "Cargo.toml",
+    programs = PROGRAMS,
+    tags = ["manual"],
+    units = [
+        "systemd/sshd.service.d/egress.conf",
+        "systemd/systemd-networkd.service.d/egress.conf",
+        "systemd/tailscaled.service.d/egress.conf",
+        "systemd/vpn-controller-base.service",
+        "systemd/vpn-controller-guard.service",
+        "systemd/vpn-controller-worker.service",
+        "systemd/vpn-controller.service",
+        "systemd/vpn-controller.socket",
+        "systemd/vpnrecovery.slice",
+        "systemd/vpntransport.slice",
+    ],
 )

@@ -1,2 +1,65 @@
 # vpn-egress-guard
 A Linux VPN egress controller for verifying exit paths and enforcing outbound network policy with nftables.
+
+**Experimental, disabled by default, not qualified for deployment.** Tailscale
+operates the tunnel. This controller selects an eligible Mullvad exit and
+checks its identity, routes, public IPv4 and IPv6 addresses and DNS attribution.
+A separate worker owns short nftables grants. It is not a VPN implementation,
+an anonymity guarantee or a general firewall.
+
+## Five-minute tour after toolchain preparation
+
+Start in a fresh clone on x86_64 Linux with Git and Nix (flakes and nix-command
+enabled). Use a non-root account. The first run downloads pinned public inputs
+and compiles Bazel from source, which can take much longer than the tour.
+No VPN account, system changes or service startup are needed.
+
+```sh
+nix develop --no-update-lock-file
+bazel build --lockfile_mode=error //:vpnctl //:vpn-controllerd //:vpn-controller-guard //:guard-sim
+cargo build --locked --bins --example guard-sim
+bazel test --lockfile_mode=error --nocache_test_results //:fast_tests
+cargo test --locked --all-targets
+bazel-bin/vpnctl profile validate --offline examples/profile.example.toml
+bazel-bin/vpnctl explain --offline examples/evidence.json
+expired=$(mktemp)
+sed 's/9999/10000/' examples/evidence.json > "$expired"
+bazel-bin/vpnctl explain --offline "$expired"
+rm -- "$expired"
+```
+
+Expect **valid**, **ready**, then **locked**, one per line. The synthetic
+observations agree at 9,999 ms. At 10,000 ms they have expired. Both verdicts
+exit successfully. Malformed input fails without echoing its contents.
+An offline result **cannot authorize traffic**. Even fresh evidence may have
+no time left for a safe write. Run `ci/check.sh` in the shell for both
+builds, nonempty test comparison, linting and inert host evaluation.
+
+## How it fits together
+
+* The early guard installs default drop before networking or profile loading.
+  The controller handles authenticated local commands, selection and checks
+  without network administration privileges. Only a confirmed close permits a
+  new selection. The network worker independently checks the active profile,
+  session, generation, path and time limit, then verifies kernel readback.
+* A three-second recheck target is not a detection guarantee. A changed exit
+  can carry traffic before detection. With a qualified intact base and timer,
+  a lease must end within ten seconds of the **oldest observation start**.
+  Uncertain enforcement means unknown. Health reads never renew a lease.
+* No Direct, LAN, router, captive portal or forwarding exception. Recovery
+  requires a separately tested console and a narrow SSH reply path. Do not
+  install the example as a way to enable the system.
+
+| Platform | Status |
+| --- | --- |
+| x86_64 Linux with flake-enabled Nix and Unix peer pidfds | Development and offline checks. The first host target is a single static NixOS namespace with systemd, nftables, Tailscale and Mullvad. Evaluation only. |
+| aarch64 Linux | Requires separate toolchain, builds and qualification. |
+| Other operating systems, containers, alternate namespaces, sleep or competing firewall owners | Unsupported. |
+
+See [build inputs](docs/build.md), [architecture](docs/architecture.md),
+[threats](docs/threat-model.md), [profile](docs/profile.md),
+[operator protocol](docs/status.md), [privacy](docs/privacy.md),
+[recovery](docs/recovery.md), [measurements](docs/benchmarks.md) and
+[release gates](docs/release.md). Read [contributing](CONTRIBUTING.md) and
+[security](SECURITY.md) before sharing anything. Source publication is blocked
+pending owner-approved licensing, attribution and private reporting arrangements.

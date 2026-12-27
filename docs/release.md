@@ -1,0 +1,110 @@
+# Unsigned candidate and release gates
+
+**Local review only. No signing, publication or deployment approval.** The
+first build target is x86_64 Linux. The service defaults to off. A successful
+build demonstrates a source and archive contract, not working host protection.
+
+## Rebuild and inspect
+
+Start at the root of a clean clone of the reviewed revision. Prepare the public
+inputs described in [build notes](build.md), without personal settings or
+remote execution. From the pinned shell:
+
+```sh
+ci/check.sh
+bazel build --lockfile_mode=error -c opt //:vpnctl //:vpn-controllerd //:vpn-controller-guard //:release_bundle
+out=$(bazel info --lockfile_mode=error -c opt bazel-bin)
+python3 -IB ci/check-bundle.py "$out"
+sha256sum "$out/release.tar"
+```
+
+The sole bundle output is `bazel-bin/release.tar`. This is an unsigned USTAR
+archive with sorted regular files, fixed permissions, zero numeric ownership
+and modification times and no generated directory entries. The packaging
+action uses an explicit input list and the locked Python interpreter. It does
+not inspect the working directory, Git state, host policy, clock or user home.
+Do not extract untrusted archives. The local checker reads entries as streams,
+checks metadata, paths and exact bytes, and resolves inventory relationships.
+
+| Content | Interpretation |
+| --- | --- |
+| `bin/vpnctl`, `bin/vpn-controllerd`, `bin/vpn-controller-guard` | Exact optimized Bazel outputs, not Cargo copies. The private network worker is a mode of the daemon. |
+| `policy/profile.example.toml` | Unmodified, disabled syntax example. No host wiring or active configuration. |
+| `systemd/` | Early unconditional base and guard, runtime writer, controller and socket, two reserved slices and three producer drop-ins. Templates only, not activated. |
+| `sbom.spdx.json` | SPDX 2.3 package inventory from both locked views, plus native and integration prerequisites. |
+| `SHA256SUMS` | Lowercase SHA-256, two spaces, exact relative name and LF for every other file in name order. Detects inconsistency, not authenticity. |
+
+This is **not** a static or standalone installer. The ELF interpreter and
+shared libraries depend on the matching Nix runtime closure (glibc and
+libgcc). Check the interpreter, runpath and required libraries of each staged
+binary. The target must provide the qualified systemd, Tailscale, nftables
+and iproute2 integration, service identities, wiring, trusted files and
+independent recovery in [recovery](recovery.md). The default Nix package is
+built separately with Cargo and cannot inherit Bazel evidence. Never bundle
+a live profile, local overrides, accounts, caches, captures or the simulator.
+
+## What the inventory means
+
+The SPDX graph includes all public Cargo lock entries (including tests and
+other platforms), exact registry checksums and declared license expressions.
+It is a conservative input inventory, **not** an assertion that every crate
+is linked. Direct development edges are distinguished. The native inventory
+covers both providers: AWS-LC 5.16.0 inside aws-lc-sys 0.48.0, Ring's bundled
+C and assembly, the locked native runtime, compilers and the full support
+utility path supplied to build scripts. These are inputs, not evidence that
+each tool ran. Cargo's component version comes from the pinned executable,
+not the enclosing Rust distribution. Review the compiled feature graph
+separately, including the [Rustls difference](build.md).
+The inventory namespace binds document contents and staged payload digests.
+The creation timestamp is normalized to the pinned Nix input revision for
+reproducibility. The SPDX data license covers document metadata only, not a
+license for this project or for any listed dependency. `NOASSERTION` is not
+permission to redistribute.
+
+Before any release, reconcile the graph with actual link inputs, transitive
+native sources, runtime closure, toolchain, build utilities and every staged
+file. Review bundled licenses and required notices individually, including
+AWS-LC and its third-party components, Ring, WebPKI roots, Unicode data and
+compiler runtime exceptions. Check target-specific and dual-license choices.
+Preserve required text and credit contributors. Any unresolved ownership,
+attribution, redistribution or contributor terms block publication.
+
+## Independent gates
+
+1. **Source review.** Rehearse the public path in an independent clean clone
+   with an empty home and no private access. Use fake settings markers and
+   check that logs, cacheable paths and artifacts do not contain their values.
+   Inspect every proposed ref, including deleted blobs, authors and trailers,
+   remotes, lock URLs, examples, workflow permissions, logs and outputs. Scan
+   history and artifacts for secrets privately. Reject private history or
+   uncertain rights. No project license or authenticated private reporting
+   channel is supplied. An owner must approve a license, notices, attribution,
+   reporting process and the exact source refs before any publication.
+2. **Reproducibility.** On two clean, independent builders of the same
+   architecture use the same reviewed revision, pins, target set and opt mode.
+   Use separate stores and output paths with no shared action outputs. Prepare
+   public downloads, then run the checks above. Record platform, revision,
+   tool versions, lock hashes, commands, test counts, ELF dependencies,
+   file modes, sorted member digests and complete archive digest privately.
+   Compare the whole tar first, then manifests, programs, policy, units and
+   SPDX bytes. Investigate differences in native paths, build IDs, flags,
+   features, timestamps and link inputs. Do not patch artifacts after testing.
+   No promotion until they agree. Qualify x86_64 first, aarch64 separately.
+3. **Isolated host qualification.** Test the exact bundled files and support
+   closure on disposable hosts with synthetic traffic and packet captures.
+   Verify closed paths before any grant, boot failures and invalid profiles,
+   real privileges, identity loss, wrong exit, stale observations, DNS changes,
+   event loss, interface recreation, worker and daemon death, failed close,
+   shutdown and sleep prevention or proven close-before-sleep and fresh wake.
+   Exercise IPv4 and IPv6, new and established flows, forwarding, LAN, peers,
+   SSH while locked and independent recovery without Direct. Measure detection,
+   confirmed revocation and effective kernel expiry from the oldest observation
+   separately. Verify real application namespaces and [resource budgets](benchmarks.md).
+   Qualify every package or resolver variant separately. Retain compatibility
+   measures until all consuming pins pass.
+4. **Change control.** Rehearse failed update and rollback while closed with
+   the previous compatible binaries, units and policies. Restore no grant.
+   Revalidate before allowing traffic. Missing recovery, exact identity or
+   evidence is a stop condition. A separate owner release decision is required
+   to bind any later signature to qualified digests. Source approval alone is
+   never sufficient.

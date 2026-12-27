@@ -14,11 +14,12 @@
           [ ''export EMBED_LABEL="${old.version}- (@non-git)"'' ]
           [ ''export EMBED_LABEL="${old.version}"'' ] old.buildPhase;
       });
-      native = with pkgs; [
-        stdenv.cc stdenv.cc.bintools bash coreutils diffutils gawk gnugrep
+      support = with pkgs; [
+        bash coreutils diffutils gawk gnugrep
         gnused findutils gnumake perl cmake ninja pkg-config python3 gzip gnutar
         unzip patch which file
       ];
+      native = [ stdenv.cc stdenv.cc.bintools ] ++ support;
     in {
       packages.${system}.default = pkgs.callPackage ./nix/package.nix {};
       nixosModules.default = import ./nix/module.nix;
@@ -36,6 +37,25 @@
         GUARD_NATIVE_PATH = lib.makeBinPath native;
         GUARD_RUST = "${pkgs.rustc.unwrapped}";
         GUARD_CARGO = "${pkgs.cargo}";
+        GUARD_PYTHON = lib.getExe pkgs.python3;
+        GUARD_NATIVE_INVENTORY = builtins.toJSON {
+          BUILD_DEPENDENCY_OF = builtins.listToAttrs (map
+            (p: { name = p.pname; value = p.version; }) support) // {
+            bazel = bazel.version;
+            rustc = pkgs.rustc.version;
+            gcc = stdenv.cc.cc.version;
+            binutils = stdenv.cc.bintools.bintools.version;
+          };
+          RUNTIME_DEPENDENCY_OF = {
+            rust-std = pkgs.rustc.version;
+            glibc = stdenv.cc.libc.version;
+            libgcc = stdenv.cc.cc.version;
+            nftables = pkgs.nftables.version;
+            iproute2 = pkgs.iproute2.version;
+            systemd = pkgs.systemd.version;
+            tailscale = pkgs.tailscale.version;
+          };
+        };
         # Static upstream Crate Universe generator for Linux without an FHS loader.
         CARGO_BAZEL_GENERATOR_URL = "https://github.com/bazelbuild/rules_rust/releases/download/0.67.0/cargo-bazel-x86_64-unknown-linux-musl";
         CARGO_BAZEL_GENERATOR_SHA256 = "10ce0abf68766b184cfa36b736022b31dbb5bd653d1154942fb02ab96ca77b97";

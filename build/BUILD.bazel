@@ -1,1 +1,4 @@
-exports_files(["rust.BUILD.bazel"])
+exports_files([
+    "release.py",
+    "rust.BUILD.bazel",
+])

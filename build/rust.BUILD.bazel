@@ -2,6 +2,11 @@ load("@rules_rust//rust:toolchain.bzl", "rust_stdlib_filegroup", "rust_toolchain
 
 package(default_visibility = ["//visibility:public"])
 
+exports_files([
+    "bin/python3",
+    "native.json",
+])
+
 TRIPLE = "x86_64-unknown-linux-gnu"
 
 PLATFORM = [

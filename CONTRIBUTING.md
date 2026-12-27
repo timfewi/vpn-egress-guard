@@ -1,0 +1,53 @@
+# Contributing to the experimental guard
+
+Start with the [offline demo](README.md), [trust boundary](docs/threat-model.md)
+and [behavior matrix](docs/migration.md). No test needs a VPN account,
+administrator rights, a running daemon, real DNS or a host configuration.
+Use generated identities, injected observations, temporary files, in-memory
+TLS and local Unix peers. Never reproduce a fault on an operator machine.
+Read [SECURITY.md](SECURITY.md) before reporting anything sensitive.
+
+## Tested development environment
+
+The x86_64 Linux path used flake-enabled Nix 2.35.6, Bazel 8.7.0,
+Crate Universe from rules_rust 0.67.0, rustc 1.99.1, Cargo 1.99.0,
+GCC 16.2.0, GNU ld 2.46, Python 3.14.10 and Buildifier 10.2.0.
+Use the locked shell and a kernel supporting Unix peer pidfds. Allow space
+for the initial Nix bootstrap. Run from a clone with no credentials, private
+configuration or ambient compiler overrides.
+
+```sh
+nix develop --no-update-lock-file
+cargo fmt --all
+buildifier BUILD.bazel MODULE.bazel build/*.bazel build/*.bzl
+cargo test --locked --test lease
+bazel test --lockfile_mode=error --nocache_test_results //:lease_test
+ci/check.sh
+git diff --check
+```
+
+The full [CI entry point](docs/ci.md) runs flake checks, all tests and builds,
+format checks, Clippy with warnings denied, pin comparison and offline demos.
+Stage new flake sources locally before evaluating them. Never resolve a test
+binary by searching PATH. See [build notes](docs/build.md) before touching
+native inputs, TLS or the lockfiles.
+
+## A reviewable change
+
+1. Start a small local branch from a clean revision. Write a failing synthetic
+   case for the expected state, side effects and error path. Exercise both
+   runners, then implement the smallest shared change. Keep live constructors
+   separate from fixtures. Register new test targets and runfiles explicitly.
+2. Review all intended and untracked paths, the staged diff, provenance and
+   logs. Record the test counts, counterexample, limits and any follow-up.
+   Do not include generated outputs, live settings or secrets in any commit.
+3. For policy, time, identity, privileges, network contacts or update behavior,
+   update the threat model, matrix and decision record. Require independent
+   security and host integration review. Show both allowed and denied flows,
+   closure after failure and the impact on locked recovery. Repeat isolated
+   qualification with the exact artifacts before deployment.
+4. Review dependency provenance, licenses, attribution, feature changes and
+   hashes explicitly. An owner-approved project license, contributor terms
+   and a confirmed private reporting channel are still missing. Do not
+   redistribute, publish or accept contributions on assumed terms. Local
+   tests are not permission to promote a build. See [release gates](docs/release.md).
