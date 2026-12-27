@@ -1,0 +1,8 @@
+common --enable_bzlmod
+common --jobs=5
+common --repo_env=CC
+common --repo_env=CXX
+common --repo_env=BAZEL_LINKOPTS=-fuse-ld=bfd
+build --sandbox_default_allow_network=false
+build --test_output=errors
+build --show_progress_rate_limit=5

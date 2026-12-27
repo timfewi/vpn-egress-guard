@@ -1,0 +1,64 @@
+load("@crates//:defs.bzl", "aliases", "all_crate_deps")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
+
+VERSION = "0.1.0"
+
+PROGRAMS = [
+    "vpnctl",
+    "vpn-controllerd",
+    "vpn-controller-guard",
+]
+
+SUITES = [
+    "executables",
+    "tls",
+]
+
+rust_library(
+    name = "vpn_egress_guard",
+    srcs = glob(
+        ["src/**/*.rs"],
+        exclude = ["src/bin/**"],
+    ),
+    aliases = aliases(),
+    crate_root = "src/lib.rs",
+    edition = "2024",
+    proc_macro_deps = all_crate_deps(proc_macro = True),
+    version = VERSION,
+    deps = all_crate_deps(normal = True),
+)
+
+[rust_binary(
+    name = name,
+    srcs = ["src/bin/" + name + ".rs"],
+    crate_name = name.replace("-", "_"),
+    edition = "2024",
+    version = VERSION,
+    deps = [":vpn_egress_guard"],
+) for name in PROGRAMS]
+
+[rust_test(
+    name = suite + "_test",
+    srcs = ["tests/" + suite + ".rs"],
+    aliases = aliases(
+        normal = True,
+        normal_dev = True,
+    ),
+    crate_root = "tests/" + suite + ".rs",
+    data = PROGRAMS if suite == "executables" else [],
+    edition = "2024",
+    proc_macro_deps = all_crate_deps(
+        proc_macro = True,
+        proc_macro_dev = True,
+    ),
+    version = VERSION,
+    deps = [":vpn_egress_guard"] + all_crate_deps(
+        normal = True,
+        normal_dev = True,
+    ),
+) for suite in SUITES]
+
+test_suite(
+    name = "fast_tests",
+    tests = [":" + suite + "_test" for suite in SUITES],
+)

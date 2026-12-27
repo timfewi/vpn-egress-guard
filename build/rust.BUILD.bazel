@@ -1,0 +1,51 @@
+load("@rules_rust//rust:toolchain.bzl", "rust_stdlib_filegroup", "rust_toolchain")
+
+package(default_visibility = ["//visibility:public"])
+
+TRIPLE = "x86_64-unknown-linux-gnu"
+
+PLATFORM = [
+    "@platforms//cpu:x86_64",
+    "@platforms//os:linux",
+]
+
+rust_stdlib_filegroup(
+    name = "std",
+    srcs = glob(["lib/rustlib/" + TRIPLE + "/lib/*." + ext for ext in [
+        "rlib",
+        "rmeta",
+    ]]),
+)
+
+filegroup(
+    name = "driver",
+    srcs = glob(["lib/*.so"]),
+)
+
+rust_toolchain(
+    name = "rust",
+    binary_ext = "",
+    cargo = "bin/cargo",
+    default_edition = "2024",
+    dylib_ext = ".so",
+    env = {"PATH": "{native_path}"},
+    exec_triple = TRIPLE,
+    rust_doc = "bin/rustdoc",
+    rust_std = ":std",
+    rustc = "bin/rustc",
+    rustc_lib = ":driver",
+    staticlib_ext = ".a",
+    stdlib_linkflags = [
+        "-ldl",
+        "-lpthread",
+    ],
+    target_triple = TRIPLE,
+)
+
+toolchain(
+    name = "toolchain",
+    exec_compatible_with = PLATFORM,
+    target_compatible_with = PLATFORM,
+    toolchain = ":rust",
+    toolchain_type = "@rules_rust//rust:toolchain_type",
+)
