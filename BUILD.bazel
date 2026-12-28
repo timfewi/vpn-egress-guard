@@ -15,6 +15,7 @@ SUITES = [
     "executables",
     "ipc",
     "lease",
+    "lifecycle",
     "network",
     "policy",
     "profile",

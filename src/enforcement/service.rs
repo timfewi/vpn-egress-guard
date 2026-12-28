@@ -2,6 +2,7 @@
 use crate::{
     domain::{
         identity::{Observed, Stamp},
+        lease::continuous,
         policy::{CONTROLLER, Links, WORKER},
     },
     enforcement::{
@@ -9,7 +10,7 @@ use crate::{
         worker::{Backend, Change, Entry, Writer},
     },
     platform::{
-        clock::boottime,
+        clock::{boottime, sample},
         files,
         private_channel::{read, send},
         profile::RuntimeProfile,
@@ -21,9 +22,17 @@ use crate::{
 };
 use rustix::{
     fs::{FlockOperation, Mode, OFlags, flock},
+    io::{FdFlags, fcntl_setfd},
     process::geteuid,
 };
-use std::{fs::File, os::unix::fs::MetadataExt, time::Duration};
+use std::{
+    fs::File,
+    os::{
+        fd::{AsFd, OwnedFd},
+        unix::fs::MetadataExt,
+    },
+    time::Duration,
+};
 use tokio::{
     net::{UnixListener, UnixStream},
     signal::unix::{SignalKind, signal},
@@ -49,6 +58,10 @@ fn exclusive(create: bool) -> Result<File, &'static str> {
         return Err(FAILED);
     }
     flock(&file, FlockOperation::NonBlockingLockExclusive).map_err(|_| FAILED)?;
+    // Keep the flock on the same open file description across exec. Only the
+    // two pinned helpers ever run here. On parent death even a late helper
+    // must release the fence before a replacement owner can start.
+    fcntl_setfd(&file, FdFlags::empty()).map_err(|_| FAILED)?;
     Ok(file)
 }
 fn links(early: bool) -> Result<Links, &'static str> {
@@ -92,10 +105,14 @@ struct Linux<'a> {
     monitor: &'a Monitor,
     filter: &'a mut Filter,
     peer: Peer,
+    channel: OwnedFd,
+    clocks: (u64, u64),
 }
 impl Backend for Linux<'_> {
     fn live(&self) -> bool {
         self.peer.uid() == Ok(CONTROLLER)
+            && wire::connected(&self.channel)
+            && continuous(self.clocks, sample())
     }
     fn now(&self) -> u64 {
         boottime()
@@ -144,17 +161,18 @@ async fn session(
         let request: Request = tokio::select! {
             biased;
             _=term.recv()=>return Ok(()),
-            changed=changes.changed()=>{
-                if changed.is_err() || changes.borrow().is_none() || writer.guarding(){return Err(FAILED);}
-                continue;
-            }
-            _=tick.tick()=>{
-                writer.handle(backend,Request::Inspect{epoch:writer.epoch()}).await?;
-                continue;
-            }
             available=wire::available(s)=>{
                 available.map_err(|_|FAILED)?;
                 timeout(Duration::from_millis(300),read(s)).await.map_err(|_|FAILED)??
+            }
+            _=tick.tick()=>{
+                writer.handle(backend,Request::Inspect{epoch:writer.epoch()}).await?;
+                tick.reset();
+                continue;
+            }
+            changed=changes.changed()=>{
+                if changed.is_err() || changes.borrow().is_none() || writer.guarding(){return Err(FAILED);}
+                continue;
             }
         };
         let receipt = writer.handle(backend, request).await?;
@@ -193,6 +211,8 @@ async fn serve() -> Result<(), &'static str> {
             monitor: &monitor,
             filter: &mut filter,
             peer,
+            channel: stream.as_fd().try_clone_to_owned().map_err(|_| FAILED)?,
+            clocks: sample(),
         };
         let mut writer = Writer::start(&mut backend).await?;
         let result = session(&mut stream, &mut backend, &mut writer, &mut term).await;

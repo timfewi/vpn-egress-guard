@@ -20,7 +20,7 @@ pub struct Proof {
     pub path: Path,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, tag = "action", rename_all = "snake_case")]
 pub enum Request {
     Close { epoch: Epoch },

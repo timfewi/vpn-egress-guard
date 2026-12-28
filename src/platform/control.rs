@@ -6,6 +6,7 @@ use crate::{
 };
 use std::{
     future::Future,
+    os::fd::{AsFd, OwnedFd},
     path::Path,
     time::{Duration, Instant},
 };
@@ -16,13 +17,20 @@ const OP_TIME: Duration = Duration::from_secs(14);
 
 pub struct Permit {
     peer: Peer,
+    channel: OwnedFd,
     uid: u32,
     op: Operation,
     granted: Instant,
 }
 impl Permit {
     pub fn valid(&self, op: Operation) -> bool {
-        self.op == op && self.granted.elapsed() < OP_TIME && self.peer.uid() == Ok(self.uid)
+        use nix::poll::{PollFd, PollFlags, poll};
+        // POLLHUP, not read EOF: a client may legitimately half-close.
+        let mut fds = [PollFd::new(self.channel.as_fd(), PollFlags::empty())];
+        self.op == op
+            && self.granted.elapsed() < OP_TIME
+            && self.peer.uid() == Ok(self.uid)
+            && poll(&mut fds, 0u16) == Ok(0)
     }
 }
 
@@ -30,6 +38,7 @@ impl Permit {
 /// local permissions and receives a lifetime- and operation-bound permit.
 pub trait Backend: Sync {
     fn role(&self, uid: u32) -> Role;
+    fn delivery_failed(&self) {}
     fn execute(&self, permit: Permit, command: Command) -> impl Future<Output = Response> + Send;
 }
 async fn dispatch(socket: &mut UnixStream, backend: &impl Backend) -> Result<Response, Code> {
@@ -51,13 +60,22 @@ async fn dispatch(socket: &mut UnixStream, backend: &impl Backend) -> Result<Res
     }
     let permit = Permit {
         peer,
+        channel: socket
+            .as_fd()
+            .try_clone_to_owned()
+            .map_err(|_| Code::Unavailable)?,
         uid,
         op,
         granted: Instant::now(),
     };
     let result = timeout(OP_TIME, backend.execute(permit, command))
         .await
-        .map_err(|_| Code::Unavailable)?;
+        .map_err(|_| {
+            if matches!(op, Operation::Select | Operation::Verify | Operation::Lock) {
+                backend.delivery_failed();
+            }
+            Code::Unavailable
+        })?;
     if !result.matches(op) {
         return Err(Code::Unavailable);
     }
@@ -67,9 +85,13 @@ pub async fn handle(mut socket: UnixStream, backend: &impl Backend) -> Result<()
     let result = dispatch(&mut socket, backend)
         .await
         .unwrap_or_else(|code| Response::Error { code });
-    timeout(Duration::from_secs(1), wire::send(&mut socket, &result))
+    let delivery = timeout(Duration::from_secs(1), wire::send(&mut socket, &result))
         .await
-        .map_err(|_| UNAVAILABLE)?
+        .unwrap_or(Err(UNAVAILABLE));
+    if delivery.is_err() && matches!(result, Response::Ok {}) {
+        backend.delivery_failed();
+    }
+    delivery
 }
 
 pub async fn call(path: &Path, command: Command) -> Result<Response, &'static str> {

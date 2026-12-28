@@ -88,3 +88,12 @@ pub fn acknowledged(
         && latest <= deadline(start)?)
     .then_some(earliest)
 }
+
+/// Compare elapsed time including sleep with awake time, from a common
+/// session origin. Never reset the baseline after small discrepancies.
+pub fn continuous((boot, awake): (u64, u64), (now, running): (u64, u64)) -> bool {
+    match (now.checked_sub(boot), running.checked_sub(awake)) {
+        (Some(elapsed), Some(active)) => elapsed.abs_diff(active) <= 100,
+        _ => false,
+    }
+}

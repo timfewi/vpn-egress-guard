@@ -33,12 +33,21 @@ impl Controller {
         }
         let start = boottime();
         let result = async {
-            if !self.current() || call.as_ref().is_some_and(|c| !c.current()) {
+            if self.interlock.pending()
+                || !self.current()
+                || call.as_ref().is_some_and(|c| !c.current())
+            {
                 return Err(UNAVAILABLE);
             }
             let intent = self.intent.clone().ok_or(UNAVAILABLE)?;
             let monitor = self.monitor.clone();
-            let before = provider::snapshot(&SystemApi, &*monitor, &intent).await?;
+            let before = self
+                .interlock
+                .read(provider::snapshot(&SystemApi, &*monitor, &intent))
+                .await?;
+            if self.interlock.pending() || !self.current() {
+                return Err(UNAVAILABLE);
+            }
             let ticket = self
                 .machine
                 .begin(before.clone(), start)
@@ -49,7 +58,8 @@ impl Controller {
                 path: before.path.path,
             };
             self.writer.prepare(proof).await?;
-            if monitor.stamp()? != before.path.events {
+            if self.interlock.pending() || !self.current() || monitor.stamp()? != before.path.events
+            {
                 return Err(UNAVAILABLE);
             }
             let events = before.path.events;
@@ -71,7 +81,7 @@ impl Controller {
         }
         .await;
         if result.is_err() {
-            self.close(false).await?;
+            self.recover().await?;
             if let Some(call) = call {
                 call.refuse(Code::VerificationFailed);
             }
@@ -95,6 +105,7 @@ impl Controller {
                     now.checked_sub(start_ms).ok_or(FAILED)?,
                 )
                 .agrees()
+                && !self.interlock.pending()
                 && self.current()
                 && self.monitor.stamp()? == after.path.events
                 && call.as_ref().is_none_or(Call::current);
@@ -104,7 +115,8 @@ impl Controller {
                 return Err(FAILED);
             }
             let until = self.writer.submit(proof).await?;
-            if !self.current()
+            if self.interlock.pending()
+                || !self.current()
                 || self.monitor.stamp()? != after.path.events
                 || call.as_ref().is_some_and(|c| !c.current())
             {
@@ -119,11 +131,26 @@ impl Controller {
             }) {
                 status::save(Path::new(INTENT), self.intent.as_ref().ok_or(FAILED)?)?;
             }
-            self.publish()
+            if self.interlock.pending()
+                || !self.current()
+                || self.monitor.stamp()? != after.path.events
+                || self.machine.deadline().is_none_or(|end| boottime() >= end)
+                || call.as_ref().is_some_and(|c| !c.current())
+            {
+                return Err(FAILED);
+            }
+            self.publish()?;
+            if self.interlock.pending()
+                || call.as_ref().is_some_and(|c| !c.current())
+                || self.machine.deadline().is_none_or(|end| boottime() >= end)
+            {
+                return Err(FAILED);
+            }
+            Ok(())
         }
         .await;
         if result.is_err() {
-            self.close(false).await?;
+            self.recover().await?;
             if let Some(call) = call {
                 call.refuse(Code::VerificationFailed);
             }

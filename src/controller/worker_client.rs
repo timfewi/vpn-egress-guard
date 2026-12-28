@@ -67,7 +67,18 @@ impl Client {
         })
         .await
         .map_err(|_| FAILED)??;
-        self.valid = self.peer.uid() == Ok(WORKER);
+        self.valid = self.peer.uid() == Ok(WORKER)
+            && match (&request, &result) {
+                (Request::Close { epoch }, Receipt::Closed { epoch: actual })
+                | (Request::Inspect { epoch }, Receipt::Status { epoch: actual, .. }) => {
+                    epoch == actual
+                }
+                (Request::Prepare { proof }, Receipt::Prepared { ticket })
+                | (Request::Submit { proof, .. }, Receipt::Installed { ticket, .. }) => {
+                    proof.ticket == *ticket
+                }
+                _ => false,
+            };
         self.valid.then_some(result).ok_or(FAILED)
     }
     pub async fn close(&mut self, epoch: Epoch) -> Result<(), &'static str> {

@@ -68,3 +68,59 @@ expiry encoding, cgroups, lost netlink events, process death during apply,
 clock rounding, actual packets and service ordering on each supported kernel.
 A missing base has **no timeout safety guarantee**. The emergency remedy is
 isolation and confirmed reinstallation, not removal of the filter.
+
+## Scheduling and time bounds
+
+The controller's one scheduler polls a reserved lock slot before topology
+changes, probe completions, audits or ordinary calls. A lock wakes and drops
+read-only catalog and snapshot work. A spawned verification is aborted by the
+owner. Its result has no effect after supersession. The worker checks messages
+before its idle 500 ms audit and coalesced events. Each non-close request also
+audits the current grant and event stamp. No tick or event cancels a started
+write. Both processes compare elapsed and awake time from a common session
+origin. Regression or divergence greater than 100 ms retires that session.
+This is fault detection, not a way to make suspend safe. Inhibit sleep.
+
+| Operation | Requested bound or action (ms) |
+| --- | --- |
+| LocalAPI GET or PATCH | 750 each. Only PATCH is non-interruptible by lock. A timeout does not prove that the provider rejected it. Remain closed and re-read on fresh explicit selection. |
+| Route helper / nft command | 450 / 650 each, plus 150 for kill and reap on failure. No successful receipt on timeout. |
+| Private frame / complete client exchange | 300 per send and initial worker request read, 2800 for a client round trip including queue and reply. A timeout abandons the stream, not the writer. |
+| Lock after admission | At most one outstanding exchange (2800) or PATCH (750), then one close exchange (2800). The 5600 budget excludes local scheduling, CPU and durable file operations. Never promise confirmed closure after a timeout. |
+| Verification | Target 3000 between starts, never overlap checks. A tick, slow check or dispatch can delay the next start. Web reads have their own bounded deadlines. No status request starts one. |
+| TTL / write | Absolute maximum oldest start + 10000. Recompute just before submission, reserving 2000. Confirm strictly before 2000 elapses, respecting `network-policy.md` rounding bounds. |
+
+File sync, kernel scheduling, process creation and uninterruptible sleep do
+not have hard real-time guarantees. Require bounded local storage and qualify
+these bounds on the actual host. The helper fence is set before spawn. Only
+confirmed exit clears it. Uncertain reaping prevents **all** subsequent nft
+calls including fallback, even through a new adapter in that process. The
+writer flock is inherited by the fixed helpers across exec, so even parent
+death cannot transfer ownership while that descriptor remains open. Require
+service cgroup cleanup and verify descriptor retention on the pinned helpers.
+Do not override the fence. Isolate from the console if uncertain. A late
+relative timer can start after submission, even after userspace has timed out.
+No code can undo earlier traffic by detecting that later. Measure the actual
+last packet and effective expiry, not just the error or the close receipt.
+
+### Reproducible synthetic traces
+
+`cargo test --locked --offline --test lifecycle` checks timestamps in elapsed
+milliseconds. These are injected delays, not performance or packet results.
+
+* Close 80, confirmed/oldest observation 100, submit 1100, effective 1130,
+  read 1150. Timeout 6000, residual 5980, margin 20. Earliest reported end
+  7060, modeled kernel expiry 7130, upper bound 7150, hard deadline 10100.
+  A stopped controller produces no renewal. Eleven 500 ms inspections keep
+  the same end. At 7060 the writer detects expiry and confirms close at 7080.
+* Socket or event loss detected 1650, confirmed close 1670. Simulated resume
+  adds 101 asleep, detection 1751, confirmed 1771. A previously expired
+  element detected at 7650 requires a new closed readback at 7670 too.
+* Lost install reply at 1150 leads to serial close at 1170. Late effect 3200,
+  read 3220, confirmed close 3240, no ready. Unreaped at 1900 (650 + 150
+  after submission) leaves an unknown state with no competing close. A failed
+  explicit close at 1150 and retry at 1170 never produce a closed receipt.
+* A full 16-call queue and indefinitely pending read yield to lock on the
+  next poll even with ready change, tick and completion. A dropped Unix peer
+  cannot collect a later success. A stale hint after interrupted removal is
+  discarded on restart or blocks startup, never authorizes a PATCH.

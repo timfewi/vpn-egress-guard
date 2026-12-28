@@ -8,7 +8,31 @@ use crate::{
     },
     protocol::worker::{FAILED, Proof, Receipt, Request},
 };
+use std::sync::atomic::{AtomicBool, Ordering};
 use uuid::Uuid;
+
+/// A lost or cancelled helper future leaves the entire process fenced,
+/// including every recovery path. Never race an unreaped mutation.
+#[derive(Default)]
+pub struct Fence(AtomicBool);
+impl Fence {
+    pub const fn new() -> Self {
+        Self(AtomicBool::new(false))
+    }
+    pub fn enter(&self) -> Result<Flight<'_>, &'static str> {
+        self.0
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .map_err(|_| FAILED)?;
+        Ok(Flight(self))
+    }
+}
+#[must_use]
+pub struct Flight<'a>(&'a Fence);
+impl Flight<'_> {
+    pub fn reaped(self) {
+        self.0.0.store(false, Ordering::Release);
+    }
+}
 /// Shared admission predicate, after transport authentication. The live path
 /// additionally requires a prepared attempt and independent path observations.
 pub struct Scope<S, P> {
@@ -148,7 +172,9 @@ impl Writer {
                     .checked_add(entry.remaining_ms)
                     .and_then(|v| v.checked_add(entry.rounding_ms))
                     .ok_or(FAILED)?;
-                if latest > lease::deadline(active.check.proof.ticket.start_ms).ok_or(FAILED)? {
+                if latest < active.until
+                    || latest > lease::deadline(active.check.proof.ticket.start_ms).ok_or(FAILED)?
+                {
                     return Err(FAILED);
                 }
             }
@@ -156,6 +182,9 @@ impl Writer {
         }
         if let Some(pending) = self.pending {
             self.current(backend, pending)?;
+        }
+        if !backend.live() {
+            return Err(FAILED);
         }
         Ok(())
     }

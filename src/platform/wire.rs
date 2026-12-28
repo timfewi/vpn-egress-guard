@@ -14,6 +14,20 @@ pub const MAX: usize = 65_536;
 const FAILED: &str = "invalid frame";
 const DENY: &str = "peer authentication failed";
 
+/// Detect a disconnected worker client even if its process is still alive.
+pub(crate) fn connected(socket: &OwnedFd) -> bool {
+    use nix::sys::socket::{MsgFlags, recv};
+    use std::os::fd::AsRawFd;
+    matches!(
+        recv(
+            socket.as_raw_fd(),
+            &mut [0u8],
+            MsgFlags::MSG_PEEK | MsgFlags::MSG_DONTWAIT
+        ),
+        Ok(1) | Err(nix::errno::Errno::EAGAIN)
+    )
+}
+
 /// A Tokio readiness bit can be stale after read_exact. Peek to re-arm it
 /// without consuming the next header, or treating an idle peer as a fault.
 pub(crate) async fn available(socket: &UnixStream) -> std::io::Result<()> {

@@ -66,6 +66,7 @@ impl Source for Monitor {
             Duration::from_millis(450),
         )
         .await
+        .map_err(|_| BAD)
     }
 }
 

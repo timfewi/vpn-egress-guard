@@ -1,16 +1,23 @@
 //! Single-owner controller. Only the read-only probe future runs concurrently
 //! with commands. Closing discards it. No select! cancels a privileged write.
 mod commands;
+pub mod scheduler;
 mod verification;
 mod worker_client;
 use crate::{
     domain::{
         identity::Observed,
+        lease::continuous,
         machine::{Machine, State},
         policy::CONTROLLER,
         profile::Intent,
     },
-    platform::{clock::boottime, profile::RuntimeProfile, status, watch::Monitor},
+    platform::{
+        clock::{boottime, sample},
+        profile::RuntimeProfile,
+        status,
+        watch::Monitor,
+    },
     protocol::{
         control::{Code, Command},
         status::EXPORT,
@@ -18,12 +25,13 @@ use crate::{
     },
     provider::{Snapshot, catalog::Catalog},
 };
-use commands::{Call, Queue, accept, listener};
+use commands::{Call, accept, listener};
+use scheduler::{Dispatch, Interlock, Scheduler};
 use std::{path::Path, sync::Arc, time::Duration};
 use tokio::{
     net::UnixListener,
     signal::unix::{SignalKind, signal},
-    sync::mpsc,
+    sync::Notify,
     time::{MissedTickBehavior, interval},
 };
 use uuid::Uuid;
@@ -36,6 +44,8 @@ type Result<T> = std::result::Result<T, &'static str>;
 type Sample = Snapshot<Observed>;
 struct Controller {
     writer: Client,
+    interlock: Interlock,
+    clocks: (u64, u64),
     machine: Machine<Sample>,
     profile: RuntimeProfile,
     monitor: Arc<Monitor>,
@@ -91,7 +101,21 @@ impl Controller {
         self.publish()
     }
     fn current(&self) -> bool {
-        RuntimeProfile::load().is_ok_and(|p| p == self.profile) && self.monitor.stamp().is_ok()
+        continuous(self.clocks, sample())
+            && RuntimeProfile::load().is_ok_and(|p| p == self.profile)
+            && self.monitor.stamp().is_ok()
+    }
+    // A queued lock owns the next close. Do not spend another writer round
+    // trip recovering an interrupted read immediately before that close.
+    async fn recover(&mut self) -> Result<()> {
+        if self.interlock.pending() {
+            self.cancel();
+            self.intent = None;
+            self.invalidate_export();
+            Ok(())
+        } else {
+            self.close(false).await
+        }
     }
     async fn audit(&mut self) -> Result<()> {
         if !self.current() {
@@ -103,78 +127,99 @@ impl Controller {
         self.writer
             .inspect(self.machine.epoch(), self.machine.deadline())
             .await?;
+        if !self.current() {
+            return Err(UNAVAILABLE);
+        }
         Ok(())
     }
-    async fn drive(&mut self, mut queue: mpsc::Receiver<Call>) -> Result<()> {
+    async fn drive(&mut self, mut queue: Scheduler<Call>, fault: Arc<Notify>) -> Result<()> {
         let mut term = signal(SignalKind::terminate()).map_err(|_| UNAVAILABLE)?;
         let mut tick = interval(Duration::from_millis(500));
         tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
         let mut events = self.monitor.subscribe();
-        // A saved choice is only intent. Reapply and verify after a new close.
-        if let Some(intent) = status::restore(Path::new(INTENT), CONTROLLER) {
-            if self.select(intent, None, None).await.is_ok() {
-                self.begin(None).await?;
-            } else {
-                self.close(false).await?;
-            }
-        }
-        let seen = *events.borrow_and_update();
-        if self
-            .pending
-            .as_ref()
-            .is_some_and(|p| seen != Some(p.events))
-        {
-            self.close(false).await?;
-        }
-        let mut last = (boottime(), std::time::Instant::now());
         loop {
-            let now = boottime();
-            if now.saturating_sub(last.0) > last.1.elapsed().as_millis() as u64 + 100 {
+            if !continuous(self.clocks, sample()) {
                 return Err("unexpected resume");
             }
-            last = (now, std::time::Instant::now());
-            tokio::select! {
+            let active = self.intent.is_some();
+            let changed = async {
+                // Monitor health is also sampled on every audit and before
+                // selection. Ignore harmless churn only while already closed.
+                if !active {
+                    std::future::pending::<()>().await;
+                }
+                events.changed().await.map_err(|_| UNAVAILABLE)?;
+                events.borrow().ok_or(UNAVAILABLE).map(|_| ())
+            };
+            let completed = async {
+                match self.pending.as_mut() {
+                    Some(check) => (&mut check.task).await.unwrap_or(Err(UNAVAILABLE)),
+                    None => std::future::pending().await,
+                }
+            };
+            let item = tokio::select! {
                 biased;
                 _=term.recv()=>return Ok(()),
+                _=fault.notified()=>return Err(FAILED),
                 _=self.writer.lost()=>return Err(FAILED),
-                changed=events.changed()=>{
-                    if changed.is_err() || events.borrow().is_none(){return Err(UNAVAILABLE);}
-                    if self.intent.is_some(){self.close(false).await?;}
+                item=queue.next(changed,async { tick.tick().await; },completed)=>item?,
+            };
+            match item {
+                Dispatch::Lock(call) => {
+                    // A lost public caller must not turn a cancelled check into
+                    // a renewal. Terminating also retires the worker session.
+                    if !call.current() {
+                        return Err(UNAVAILABLE);
+                    }
+                    self.request(call).await?;
+                    queue.finish_lock()?;
                 }
-                _=tick.tick()=>{
+                Dispatch::Changed => self.close(false).await?,
+                Dispatch::Audit => {
                     self.audit().await?;
+                    if self.interlock.pending() {
+                        continue;
+                    }
                     self.publish()?;
-                    if self.intent.is_some() && self.pending.is_none() && boottime()>=self.next {self.begin(None).await?;}
+                    if self.intent.is_some() && self.pending.is_none() && boottime() >= self.next {
+                        self.begin(None).await?;
+                    }
+                    // Avoid an immediate second audit after a slow exchange.
+                    tick.reset();
                 }
-                call=queue.recv()=>{
-                    let call=call.ok_or(UNAVAILABLE)?;
-                    let selection=matches!(call.command,Command::Select{..}) || (matches!(call.command,Command::Verify{}) && self.intent.is_none());
+                Dispatch::Command(call) => {
+                    let selection = matches!(call.command, Command::Select { .. })
+                        || (matches!(call.command, Command::Verify {}) && self.intent.is_none());
                     self.request(call).await?;
                     // A selection can generate expected notifications before
                     // the sampled stamp. Later events must never be swallowed.
-                    if selection && let Some(check)=self.pending.as_ref(){
-                        let seen=*events.borrow_and_update();
-                        if seen!=Some(check.events) || check.proof.ticket.epoch!=self.machine.epoch(){self.close(false).await?;}
+                    if selection && let Some(check) = self.pending.as_ref() {
+                        let seen = *events.borrow_and_update();
+                        if seen != Some(check.events)
+                            || check.proof.ticket.epoch != self.machine.epoch()
+                        {
+                            self.recover().await?;
+                        }
                     }
                 }
-                completed=async {(&mut self.pending.as_mut().expect("guarded pending check").task).await}, if self.pending.is_some()=>{
-                    self.finish(completed.unwrap_or(Err(UNAVAILABLE))).await?;
-                }
+                Dispatch::Completed(result) => self.finish(result).await?,
             }
         }
     }
 }
 
 async fn launch(listener: UnixListener) -> Result<()> {
-    let (writer, epoch) = Client::connect().await?;
-    let mut machine = Machine::with_session(epoch.session);
-    if !machine.confirm_close(epoch, true) {
-        return Err(FAILED);
-    }
+    let clocks = sample();
     let boot = status::boot()?;
+    status::publish(Path::new(EXPORT), boot, boottime(), State::Unknown, None)?;
+    let (writer, epoch) = Client::connect().await?;
+    let machine = scheduler::restart(epoch, Path::new(INTENT))?;
+    let (tx, rx, interlock) = scheduler::inbox();
     status::publish(Path::new(EXPORT), boot, boottime(), State::Locked, None)?;
     let mut controller = Controller {
         writer,
+        clocks,
+        interlock,
         machine,
         boot,
         profile: RuntimeProfile::load()?,
@@ -184,9 +229,9 @@ async fn launch(listener: UnixListener) -> Result<()> {
         pending: None,
         next: 0,
     };
-    let (tx, rx) = mpsc::channel(16);
-    let server = tokio::spawn(accept(listener, Queue(tx)));
-    let outcome = controller.drive(rx).await;
+    let fault = Arc::new(Notify::new());
+    let server = tokio::spawn(accept(listener, tx, fault.clone()));
+    let outcome = controller.drive(rx, fault).await;
     server.abort();
     controller.invalidate_export();
     let closed = controller.close(false).await;

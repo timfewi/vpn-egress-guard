@@ -23,7 +23,7 @@ fallback, numeric PID lookup, inherited role token or request field can
 change the role. Do not share descriptors or accounts between trust domains.
 The inherited listener must be the one expected systemd Unix socket. A
 connection carries one request and response. Limit concurrent handlers to 32
-and queued calls to 16. The frame is 1 to 65536 UTF-8 JSON bytes prefixed by a
+(four reserved for operators) and queued regular calls to 16 plus one lock. The frame is 1 to 65536 UTF-8 JSON bytes prefixed by a
 four-byte big-endian size. Bound request and reply I/O to one second each,
 controller dispatch to 14 seconds and the entire CLI exchange to 17 seconds.
 
@@ -43,8 +43,9 @@ causes renewal. Periodic verification runs independently of queries.
 
 ## State and recovery
 
-The daemon starts with a new worker session and a verified close. First boot
-without saved intent stays locked. `verify` with no active selection uses the
+Every startup invalidates the export, authenticates a fresh worker session,
+requires a verified close and durably removes any old choice before dispatch.
+Even a valid hint is **never replayed**. A new operator action is necessary. `verify` with no active selection uses the
 administrator's profile choice. An auto profile permits operator selection of
 an eligible pin. A pinned profile cannot be overridden. Changing a selection
 requires closure before preference changes and complete fresh verification.
@@ -52,8 +53,11 @@ requires closure before preference changes and complete fresh verification.
 A failed removal is reported separately. Inspect storage before restarting.
 Only versioned auto or pinned intent lives in `/var/lib/vpn-controller/intent.json`
 (0600 inside a 0700 directory). Never save grants, tickets, evidence or handles.
-After restart, validate the restored hint against current policy and the live
-catalog and check again while closed. Missing, stale or invalid policy is a
+A failed unlink or directory sync cannot produce a successful lock. If removal
+still fails on restart, dispatch cannot start. A crash before receiving the lock
+reply is not proof of closure. Recheck from the console. After a successful
+lock, an earlier accepted connection, queued selection or late check cannot
+reopen the gate. Use a new connection and explicitly select or verify again. Missing, stale or invalid policy is a
 failure. Reload through a guarded restart. Shutdown and route-event loss
 cancel probes. An unexpected wake invalidates the process session. Suspend
 requires separately guaranteed pre-sleep closure and is otherwise unsupported.
@@ -69,3 +73,17 @@ at most 1500 ms and never beyond the acknowledged grant when ready. A query
 cannot change this bound. A dead daemon's last observation may remain visible
 for that interval. Treat absent, untrusted, foreign-boot, stale, future or
 intermediate state as unknown. Do not use any health response as authority.
+
+## Lock admission and loss
+
+The priority barrier begins when the authenticated request is admitted, not
+when a remote human starts a CLI. It invalidates older and partially read
+accepted connections, rejects new requests during closure and drains old work.
+Observers cannot fill the operator reserve. Handler exhaustion, unaccepted
+kernel backlog and scheduling starvation are not delivery guarantees. Treat
+unavailable, partial and lost replies as unknown. Do not retry an open command
+automatically. A public socket hangup invalidates the permit, even with a live
+PID. A failed success delivery or mutation timeout retires the controller
+session. A successful socket write cannot prove that the human saw the reply.
+A lost worker receipt poisons that stream. Neither the file nor the client's
+last known health certifies subsequent kernel state.

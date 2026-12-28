@@ -4,7 +4,7 @@ use crate::{
     enforcement::{
         readback::{self, TABLE, View},
         render,
-        worker::Entry,
+        worker::{Entry, Fence},
     },
     platform::process,
     protocol::worker::FAILED,
@@ -14,6 +14,15 @@ use tokio::process::Command;
 
 const NFT: &str = "/run/current-system/sw/bin/nft";
 const COMMAND: Duration = Duration::from_millis(650);
+static HELPER: Fence = Fence::new();
+async fn invoke(args: &[&str], input: &[u8]) -> Result<Vec<u8>, &'static str> {
+    let flight = HELPER.enter()?;
+    let result = process::invoke(Command::new(NFT), args, input, COMMAND).await;
+    if !matches!(result, Err(process::Failure::Unconfirmed)) {
+        flight.reaped();
+    }
+    result.map_err(|_| FAILED)
+}
 pub(super) struct Filter {
     links: Option<Links>,
     closed: Option<View>,
@@ -26,18 +35,10 @@ impl Filter {
         }
     }
     async fn apply(&self, batch: String) -> Result<(), &'static str> {
-        process::invoke(Command::new(NFT), &["-f", "-"], batch.as_bytes(), COMMAND)
-            .await
-            .map(|_| ())
+        invoke(&["-f", "-"], batch.as_bytes()).await.map(|_| ())
     }
     async fn read(&self) -> Result<Vec<u8>, &'static str> {
-        process::invoke(
-            Command::new(NFT),
-            &["-a", "-j", "-n", "list", "table", "inet", TABLE],
-            &[],
-            COMMAND,
-        )
-        .await
+        invoke(&["-a", "-j", "-n", "list", "table", "inet", TABLE], &[]).await
     }
     pub(super) async fn reset(&mut self) -> Result<(), &'static str> {
         self.closed = None;
