@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from dataclasses import dataclass
+from ipaddress import ip_address
 import json
 from pathlib import Path
 import re
@@ -53,41 +54,44 @@ def integer(value, low=0, high=2**63 - 1):
     return value
 
 
-def native_policy(policy, boot):
-    # Translate only the trusted, structural lab specification. The observations
-    # must independently meet it, including operators, verdicts and every range.
-    expected = deepcopy(policy[:5] if boot else policy)
-    expected[2]['set'].pop('elem')
-    for row in expected[5:]:
-        for expr in row['rule']['expr']:
-            if 'match' not in expr:
-                continue
-            match = expr['match']
-            left = match['left']
-            if 'socket' in left:
-                require(left['socket'].pop('level') == 1)  # proven in text below
-            elif 'ct' in left:
-                match['right'] = {'reply': 1, 'established': 2}[match['right']]
-            elif left == {'payload': {'protocol': 'ip', 'field': 'daddr'}} and match['op'] == '!=':
-                denied = match['right']['set']
-                exact(denied[-2:], [{'prefix': {'addr': addr, 'len': 4}}
-                                    for addr in ('224.0.0.0', '240.0.0.0')])
-                denied[-2:] = [{'prefix': {'addr': '224.0.0.0', 'len': 3}}]
-    return expected
+def witness(family, address, port, identifier, expires):
+    require(type(address) is str and '%' not in address)
+    address = ip_address(address)
+    require(address.version == family)
+    integer(expires, 0, 2)
+    return address, integer(port, 1, 65535), integer(identifier, 0, 2**32 - 1)
+
+
+def witnesses(family, entries):
+    require(type(entries) is list and len(entries) <= 128)
+    seen = set()
+    for entry in entries:
+        fields(entry, 'elem')
+        item = entry['elem']
+        fields(item, 'val', 'expires')
+        fields(item['val'], 'concat')
+        key = item['val']['concat']
+        require(type(key) is list and len(key) == 3)
+        seen.add(witness(family, *key, item['expires']))
+    require(len(seen) == len(entries))
+    return seen
 
 
 def image(text, policy, boot):
     data = decode(text)
     fields(data, 'nftables')
     rows = data['nftables']
-    expected = native_policy(policy, boot)
+    expected = deepcopy(policy)
+    if boot:
+        expected = [item for item in expected if 'rule' not in item
+                    and item.get('chain', {}).get('name') not in ('transport', 'recovery_observe')
+                    and item.get('set', {}).get('name') not in ('recovery4', 'recovery6')]
     require(type(rows) is list and len(rows) == len(expected))
     release = rows[0]['metainfo']['release_name']
     require(type(release) is str and release.isprintable() and 0 < len(release) <= 80)
     expected[0]['metainfo']['release_name'] = release
-    if 'set' in rows[4]:  # kernel lists chains before the set
-        expected.insert(4, expected.pop(2))
     handles = set()
+    observed = set()
     for actual, wanted in zip(rows[1:], expected[1:], strict=True):
         kind, = wanted
         handle = integer(actual[kind]['handle'], 1, 2**64 - 1)
@@ -95,9 +99,15 @@ def image(text, policy, boot):
         handles.add((kind, handle))
         wanted[kind]['handle'] = handle
         if kind == 'set':
-            entries = actual[kind].pop('elem', [])
+            name = wanted[kind]['name']
+            elements = actual[kind].pop('elem', [])
+            if name == 'lease':
+                exact(wanted[kind].pop('elem'), [])
+                entries = elements
+            else:
+                observed.update(witnesses({'recovery4': 4, 'recovery6': 6}[name], elements))
     exact(rows, expected)
-    return rows, entries
+    return rows, entries, observed
 
 
 def operand(value):
@@ -109,29 +119,66 @@ def operand(value):
     return f"{p['addr']}/{p['len']}"
 
 
+def concat(value):
+    return ' . '.join('ct ' + part['ct']['key'] if 'ct' in part else
+                      '{protocol} {field}'.format(**part['payload']) for part in value['concat'])
+
+
 def expression(expr):
+    if 'set' in expr:
+        operation = expr['set']
+        return f"{operation['op']} {operation['set']} {{ {concat(operation['elem'])} }}"
     if 'accept' in expr:
         return 'accept'
+    if 'jump' in expr:
+        return 'jump ' + expr['jump']['target']
     test = expr['match']
     left, right = test['left'], test['right']
+    if 'concat' in left:
+        return concat(left) + ' ' + right
     if 'socket' in left:
         return 'socket cgroupv2 level 1 ' + json.dumps(right)
     if 'ct' in left:
         return 'ct state ' + hex(right) if left['ct']['key'] == 'state' else f'ct direction {right}'
     if 'meta' in left:
         key = left['meta']['key']
-        if key == 'oifname':
-            return 'oifname ' + json.dumps(right)
+        if key in ('iifname', 'oifname'):
+            return key + ' ' + json.dumps(right)
         name = key if key == 'oif' else 'meta ' + key
     else:
         name = '{protocol} {field}'.format(**left['payload'])
+        if name == 'tcp flags':
+            return name + ' == ' + hex(right)
     return name + (' != ' if test['op'] == '!=' else ' ') + operand(right)
+
+
+def witness_listing(lines, expected, family):
+    start = len(expected)
+    if not lines[start].startswith('elements = { '):
+        return set()
+    end = start
+    while lines[end].endswith(','):
+        end += 1
+    block = lines[start:end + 1]
+    require(block[-1].endswith(' }'))
+    body = ' '.join(block).removeprefix('elements = { ').removesuffix(' }')
+    entries = body.split(', ', 128)
+    require(len(entries) <= 128)
+    seen = set()
+    for entry in entries:
+        match = re.fullmatch(r'([a-fA-F0-9:.]+) \. ([1-9][0-9]{0,4}) \. '
+                             r'(0|[1-9][0-9]{0,9}) expires ([0-2])s', entry)
+        require(match)
+        seen.add(witness(family, match[1], int(match[2]), int(match[3]), int(match[4])))
+    require(len(seen) == len(entries))
+    expected.extend(block)
+    return seen
 
 
 def listing(text, rows, timer):
     # Whole lines, not selector substrings. A comment or another rule cannot
     # supply a missing level. Each exact predicate stays on its own handle.
-    handles = {row['name']: row['handle'] for item in rows[1:5] for row in item.values()}
+    handles = {row['name']: row['handle'] for item in rows[1:] if 'rule' not in item for row in item.values()}
     lines = [line.strip(' \t') for line in text.split('\n') if line.strip(' \t')]
     expected = [f"table inet vpn_guard {{ # handle {handles['vpn_guard']}",
                 f"set lease {{ # handle {handles['lease']}", 'type iface_index', 'flags timeout']
@@ -140,16 +187,31 @@ def listing(text, rows, timer):
         timer.corroborate(element)
         expected.append(element)
     expected.append('}')
-    for chain in ('output', 'forward'):
-        expected += [f'chain {chain} {{ # handle {handles[chain]}',
-                     f'type filter hook {chain} priority 10; policy drop;']
-        if chain == 'output':
-            for row in rows[5:]:
+    observed = set()
+    for family in (4, 6):
+        name = f'recovery{family}'
+        if name in handles:
+            protocol = 'ip' if family == 4 else 'ip6'
+            expected.extend([f'set {name} {{ # handle {handles[name]}',
+                             f'typeof {protocol} daddr . tcp sport . ct id',
+                             'size 128', 'flags dynamic,timeout', 'timeout 2s'])
+            observed.update(witness_listing(lines, expected, family))
+            expected.append('}')
+    for item in rows:
+        if 'chain' not in item:
+            continue
+        chain = item['chain']['name']
+        expected.append(f'chain {chain} {{ # handle {handles[chain]}')
+        if 'hook' in item['chain']:
+            expected.append('type filter hook {hook} priority {prio}; policy {policy};'.format(**item['chain']))
+        for row in rows:
+            if 'rule' in row and row['rule']['chain'] == chain:
                 rule = row['rule']
                 body = ' '.join(map(expression, rule['expr']))
                 expected.append(f"{body} comment {json.dumps(rule['comment'])} # handle {rule['handle']}")
         expected.append('}')
     require(lines == expected + ['}'])
+    return observed
 
 
 def elapsed(first, last):
@@ -243,6 +305,7 @@ class Reading:
     base: list
     end: list
     timer: Timer | None
+    observations: tuple
 
 
 def check(record, policy, previous=None):
@@ -255,8 +318,8 @@ def check(record, policy, previous=None):
         duration = elapsed(record['start'], record['end'])
         require(duration < 2000)
         phase = record['phase']
-        base, before = image(record['before'], policy, phase == 'boot')
-        second, after = image(record['after'], policy, phase == 'boot')
+        base, before, first = image(record['before'], policy, phase == 'boot')
+        second, after, last = image(record['after'], policy, phase == 'boot')
         exact(base, second)
         if previous:
             elapsed(previous.end, record['start'])
@@ -267,8 +330,10 @@ def check(record, policy, previous=None):
         else:
             require(phase in ('install', 'audit', 'stale'))
             timer = active(record, before, after, duration, previous.timer if previous else None)
-        listing(record['listing'], base, timer)
-        return Reading(base, record['end'], timer)
+        middle = listing(record['listing'], base, timer)
+        # Only the dedicated, isolated SSH trial needs the actual keys.
+        # Ordinary audits permit independent churn across the three views.
+        return Reading(base, record['end'], timer, (first, middle, last))
     except (TypeError, KeyError, IndexError, RecursionError) as error:
         raise ValueError('malformed lab evidence') from error
 
@@ -334,7 +399,7 @@ if __name__ == '__main__':
             result = 'packets'
         else:
             require(len(sys.argv) == 1)
-            source = Path(__file__).resolve().parents[1] / 'tests/fixtures/closed.json'
+            source = Path(__file__).resolve().parents[1] / 'tests/fixtures/native.json'
             result = replay(sys.stdin.buffer, decode(source.read_bytes())['image']['nftables'])
     except (ValueError, KeyError, TypeError, RecursionError, OSError):
         sys.exit('invalid lab record')

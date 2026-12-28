@@ -56,7 +56,7 @@ exit successfully. Malformed input fails without echoing its contents.
 An offline result **cannot authorize traffic**. Even fresh evidence may have
 no time left for a safe write. Run `ci/check.sh` in the shell for both
 builds, per-suite test comparison, linting, inert host evaluation and unsigned
-archive checks. The current inventory is 21 suites and 112 cases per runner.
+archive checks. The current inventory is 24 suites and 134 cases per runner.
 
 ## Review or operate
 

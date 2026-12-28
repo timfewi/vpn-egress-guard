@@ -1,9 +1,23 @@
 """NixOS test driver. All traffic and mutations stay on disposable guests."""
 
 from datetime import timedelta
+from importlib import import_module
 import json
-from shlex import quote
+from pathlib import Path
+import secrets
+from shlex import join, quote
+import sys
 import time
+
+
+# Read the exact same independent checks as the offline suite. These paths
+# come from the pinned test definition, never a guest or recorded input.
+sys.path.insert(0, lab_library)
+checks = import_module('recovery')
+decode = import_module('adapter').decode
+fixture = decode(Path(lab_fixture).read_bytes())
+nonce = secrets.token_hex(16)
+runs = []
 
 
 LIMIT = timedelta(seconds=30)
@@ -53,7 +67,7 @@ def retain_pairs(node, phase):
     assert files
     for name in files:
         assert name.startswith('lab-pair-') and name[9:].replace('_', '').isalnum()
-        node.copy_from_vm('/run/' + name, f'synthetic-{phase}-{name}')
+        node.copy_from_machine('/run/' + name, f'synthetic-{phase}-{name}')
 
 
 def locked(node):
@@ -124,9 +138,10 @@ def wire(node, role, first=False):
     node.wait_until_succeeds('! ip -6 addr show dev uplink0 | grep -q tentative', timeout=LIMIT)
 
 
-def capture(node, tag, link='any'):
+def capture(node, tag, link='any', ssh=False):
+    only = "'tcp port 22'" if ssh else ''
     sh(node, f'tcpdump --immediate-mode -Z root -i {link} -nn -U -s 160 -w /run/{tag}.pcap '
-       f'>/run/{tag}.log 2>&1 </dev/null & echo $! > /run/{tag}.pid')
+       f'{only} >/run/{tag}.log 2>&1 </dev/null & echo $! > /run/{tag}.pid')
     node.wait_until_succeeds(f'grep -q "listening on" /run/{tag}.log', timeout=LIMIT)
 
 
@@ -134,7 +149,9 @@ def finish(node, tag):
     sh(node, f'kill -INT $(cat /run/{tag}.pid)')
     node.wait_until_succeeds(f'grep -q "packets dropped by kernel" /run/{tag}.log', timeout=LIMIT)
     sh(node, f'grep -q "^0 packets dropped by kernel" /run/{tag}.log')
-    node.copy_from_vm(f'/run/{tag}.pcap', 'synthetic-' + tag)
+    node.copy_from_machine(f'/run/{tag}.pcap', 'synthetic-' + tag)
+    node.copy_from_machine(f'/run/{tag}.log', 'synthetic-' + tag)
+    return node.out_dir / ('synthetic-' + tag) / (tag + '.pcap')
 
 
 def observed(node, tag, expression):
@@ -150,11 +167,15 @@ def probe(node, tag, target, protocol, port, role, expected):
     assert result == ('received' if expected else 'blocked'), (source, result, expected)
     expression = f'{protocol} src port {source} and dst port {port} and dst host {target}'
     time.sleep(0.08)
-    assert observed(peer, 'peer', expression) == expected, source
+    remote = observed(peer, 'peer', expression)
+    assert remote == expected, source
     if forwarded:
         assert observed(node, tag, 'inbound and ' + expression)
         expression = 'outbound and ' + expression
-    assert observed(node, tag, expression) == expected, source
+    local = observed(node, tag, expression)
+    assert local == expected, source
+    return dict(source=source, protocol=protocol, address=target, port=port,
+                result=result, subject=local, peer=remote)
 
 
 def matrix(node, tag, positive):
@@ -179,41 +200,139 @@ def matrix(node, tag, positive):
             probe(node, tag, transport, 'tcp', 8443, TRANSPORT, False)
 
 
-def recovery(node, phase, controller=True):
-    # Each boot reuses the same addresses. A previous successful SSH exchange
-    # cannot serve as a witness for this boot or for the fallback image.
-    captures = [(node, phase + '-subject'), (peer, phase + '-peer')]
-    for machine, tag in captures:
-        capture(machine, tag, 'tailscale0')
+def retained(node, name, prefix, tag):
+    assert name.startswith(prefix) and name[len(prefix):].replace('_', '').isalnum()
+    node.copy_from_machine('/run/' + name, 'synthetic-' + tag)
+    record = node.out_dir / ('synthetic-' + tag) / name
+    assert 0 < record.stat().st_size <= 4 * 1024 * 1024
+    return record.read_bytes()
+
+
+def listener_proof(node, unit):
+    return decode(sh(node, PYTHON + '/etc/lab/listener.py ' + unit))
+
+
+def sample_clock(node):
+    program = 'import json, capture; print(json.dumps(capture.clock()))'
+    return decode(sh(node, 'PYTHONPATH=/etc/lab ' + PYTHON + '-c ' + quote(program)))
+
+
+def ssh_sample(node, mode, token, tag):
+    name = sh(node, 'PYTHONPATH=/etc/lab ' + KERNEL + f'{mode} {token}')
+    header, *records = retained(node, name, 'lab-ssh-', tag).splitlines()
+    trace = decode(header)
+    assert trace.keys() == {'token', 'boot'} and trace['token'] == token
+    return trace, list(map(decode, records))
+
+
+def change_listener(node, wrong):
+    # Only in the opt-in lab. Stop before changing Slice, then prove actual
+    # socket ownership on both sides of the trial. No firewall edits.
+    directory = '/run/systemd/system/sshd.service.d'
+    dropin = directory + '/zz-lab-slice.conf'
+    sh(node, 'systemctl stop sshd.service')
+    if wrong:
+        sh(node, f'mkdir -p {directory} && test ! -e {dropin} && '
+           f'printf "[Service]\\nSlice=system.slice\\n" > {dropin}')
+    else:
+        sh(node, 'rm ' + dropin)
+    sh(node, 'systemctl daemon-reload && systemctl start sshd.service')
+
+
+def trial(node, phase, family, kind):
+    tag = f'{phase}-{family}-{kind}'
+    token = nonce + '-' + tag
+    unit = checks.WRONG if kind == 'wrong-slice' else checks.SLICE
+    argv = checks.command(family, kind, token)
+    before = listener_proof(node, unit)
+    sides = {'subject': node, 'peer': peer}
+    for side, machine in sides.items():
+        capture(machine, tag + '-' + side, 'tailscale0', ssh=True)
+    trace = None
+    if phase != 'control':
+        trace, baseline = ssh_sample(node, 'empty', token, tag)
+        assert len(baseline) == 1
+        trace.update(baseline=baseline[0], start=sample_clock(node))
+    if kind == 'master':
+        sh(peer, f'test ! -e /run/lab-ssh-{family}')
+        sh(peer, join(checks.command(family, kind, token, 'open')) + ' </dev/null >/dev/null 2>&1')
+    status, reply = peer.execute(join(argv) + f' 2>/run/{tag}.err', timeout=LIMIT)
+    if trace is not None:
+        mode = 'witness' if kind in ('master', 'fresh', 'restored') else 'empty'
+        header, records = ssh_sample(node, mode, token, tag)
+        assert header['boot'] == trace['boot']
+        trace.update(records=records)
+    master = None
+    if kind in ('master', 'existing'):
+        master = sh(peer, join(checks.command(family, kind, token, 'check')) + ' 2>&1')
+    after = listener_proof(node, unit)
+    assert before == after
+    captures = {}
+    for side, machine in sides.items():
+        path = finish(machine, tag + '-' + side)
+        assert path.stat().st_size <= 512 * 1024
+        captures[side] = path.read_bytes()
+    peer.copy_from_machine(f'/run/{tag}.err', 'synthetic-' + tag)
+    result = dict(argv=argv, status=status, reply=reply.strip(), listeners=[before, after],
+                  master=master, captures=captures, kernel=trace)
+    # Stop on the first inconclusive or unexpected access. Keep the final
+    # series check too: no cross-trial reuse and no omitted family or boot.
+    checks.trial(result, phase, family, kind, nonce, candidate_tools['sshd'],
+                 sh(node, 'cat /proc/sys/kernel/random/boot_id'), fixture['image']['nftables'])
+    return result
+
+
+def recovery(node, phase):
     # Only public halves of throwaway guest keys cross the serial console.
     public = sh(peer, 'cat /run/lab-id.pub')
     host = sh(node, 'cat /etc/ssh/ssh_host_ed25519_key.pub')
     sh(node, f'install -d -m700 /root/.ssh && printf "%s\\n" {quote(public)} > /root/.ssh/authorized_keys')
     sh(peer, f'printf "%s\\n" {quote("recovery " + host)} > /run/known')
-    ssh = ('ssh -i /run/lab-id -o BatchMode=yes -o ConnectTimeout=3 -o HostKeyAlias=recovery '
-           '-o UserKnownHostsFile=/run/known -o StrictHostKeyChecking=yes ')
-    for *_, other, target, origin in FAMILIES:
-        command = f'{ssh}-b {origin} root@{target}'
-        session = f'{ssh}-S /run/lab-ssh -b {origin} root@{target}'
-        sh(peer, f'{ssh}-S /run/lab-ssh -MNf -b {origin} root@{target}')
-        try:
-            if controller:
-                assert sh(node, 'vpnctl lock') == 'ok'
+    boot_id = sh(node, 'cat /proc/sys/kernel/random/boot_id')
+    unguarded = phase == 'control'
+    families = {}
+    tag = phase + '-applications'
+    capture(node, tag)
+    for family, (app, *_) in zip((4, 6), FAMILIES, strict=True):
+        trials = []
+        transition = None
+        if not unguarded:
+            image(node)
+            trials.append(trial(node, phase, family, 'master'))
+            if phase == 'missing-ssh':
+                transition = sh(node, f'systemctl show {CONTROL} -p ActiveState --value')
+                assert transition in ('failed', 'inactive')
             else:
-                node.fail(f'systemctl is-active {CONTROL}', timeout=LIMIT)
-            sh(peer, f'{ssh}-S /run/lab-ssh -O check root@{target}')
-            assert sh(peer, session + ' id -u') == '0'
-            assert sh(peer, command + ' id -u') == '0'
-            peer.fail(f'{ssh}-b {other} root@{target} true', timeout=LIMIT)
+                transition = sh(node, 'vpnctl lock')
+                assert transition == 'ok'
+                locked(node)
+            image(node)
+            trials.append(trial(node, phase, family, 'existing'))
+        apps = {proto: probe(node, tag, app, proto, 8443, APP, unguarded) for proto in ('tcp', 'udp')}
+        if not unguarded:
+            sh(peer, join(checks.command(family, 'existing', nonce, 'exit')) + ' 2>&1')
+            sh(peer, f'test ! -e /run/lab-ssh-{family}')
+        trials.append(trial(node, phase, family, 'fresh'))
+        trials.append(trial(node, phase, family, 'wrong-peer'))
+        change_listener(node, True)
+        try:
+            trials.append(trial(node, phase, family, 'wrong-slice'))
         finally:
-            sh(peer, f'{ssh}-S /run/lab-ssh -O exit root@{target}')
-    for machine, tag in captures:
-        finish(machine, tag)
-        for *_, other, target, origin in FAMILIES:
-            assert observed(machine, tag, f'tcp src port 22 and src host {target} and dst host {origin}')
-            assert observed(machine, tag, f'tcp dst port 22 and src host {other} and dst host {target}')
-            assert not observed(machine, tag, f'tcp src port 22 and dst host {other}')
-    image(node)
+            change_listener(node, False)
+        trials.append(trial(node, phase, family, 'restored'))
+        families[str(family)] = dict(trials=trials, transition=transition, apps=apps)
+        if not unguarded:
+            image(node)
+    finish(node, tag)
+    assert observed(node, tag, 'tcp src port 22')
+    assert sh(node, 'cat /proc/sys/kernel/random/boot_id') == boot_id
+    runs.append(dict(phase=phase, boot=boot_id, families=families))
+    if unguarded:
+        checks.precheck(runs[0], nonce, candidate_tools['sshd'])
+    # Keep case-specific control outcomes, listener proofs and clock samples
+    # alongside the original per-attempt pcaps and kernel traces.
+    (node.out_dir / (phase + '-recovery.json')).write_text(json.dumps(
+        runs[-1], default=bytes.hex))
 
 
 def faults():
@@ -261,6 +380,15 @@ def kernel_only():
     sh(dut, f'systemctl stop {SOCKET} {CONTROL} {WORKER}')
     image(dut)
     sh(dut, 'flock -n /run/vpn-guard.writer true')
+    start = sample_clock(dut)
+    name = sh(dut, 'PYTHONPATH=/etc/lab ' + KERNEL + 'budget ' + nonce)
+    end = sample_clock(dut)
+    report = decode(retained(dut, name, 'lab-cost-', 'endpoint-timings'))
+    timings = checks.measurements(report, fixture, nonce, runs[1]['boot'], candidate_tools, start, end)
+    print('subject timing interval (boot, awake) ms', start, end)
+    for count, values in zip((1, 2, 64), timings, strict=True):
+        print('closed endpoint measurement', count, values)
+    image(dut)
     sh(dut, 'PYTHONPATH=/etc/lab ' + KERNEL + 'expiry')
     sample = json.loads(sh(dut, 'cat /run/lab-timing'))
     # Packet timestamps use the subject's own wall clock, never a subtraction
@@ -319,6 +447,7 @@ try:
         capture(peer, 'peer')
         capture(control, 'control')
         matrix(control, 'control', True)
+        recovery(control, 'control')
         finish(control, 'control')
         control.shutdown()
     with subtest('real boot, credentials, capabilities, writer fence, no provider grant'):
@@ -363,7 +492,7 @@ try:
         boot(dut, candidate_package, missing=True)
         sh(dut, 'test ! -e /etc/vpn-egress-guard/profile.toml')
         wire(dut, 'subject')
-        recovery(dut, 'missing-ssh', controller=False)
+        recovery(dut, 'missing-ssh')
         retain_pairs(dut, 'missing')
         sh(dut, 'mv /var/lib/lab-no-profile /var/lib/lab-bad-update && sync')
         dut.shutdown()
@@ -383,6 +512,7 @@ try:
         locked(fallback)
         retain_pairs(fallback, 'fallback')
         finish(peer, 'peer')
+        checks.check(runs, nonce, candidate_tools['sshd'], fixture['image']['nftables'])
 finally:
     # Serial consoles and QEMU remain available without any IP path.
     for guest in (control, dut, fallback, peer):

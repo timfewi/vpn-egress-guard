@@ -3,8 +3,33 @@
 let
   inherit (pkgs) lib;
   artifacts = import ../nix/artifact.nix { inherit pkgs; };
+  # Only these pure assertions run in the test driver. Guest effects remain
+  # in their separate scripts on the named private lab machines.
+  checks = pkgs.linkFarm "closed-lab-checks" (map (name: {
+    inherit name;
+    path = ./. + ("/" + name);
+  }) [ "adapter.py" "budget.py" "listener.py" "packets.py" "recovery.py" "wire.py" ]);
+  sshd = lib.getExe' pkgs.openssh "sshd";
+  tools = input: {
+    inherit sshd;
+    nft = lib.getExe' pkgs.nftables "nft";
+    systemctl = lib.getExe' pkgs.systemd "systemctl";
+    kernel = pkgs.linuxPackages.kernel.modDirVersion;
+    vpn-controller-guard = "${artifacts.package input}/bin/vpn-controller-guard";
+  };
+  ssh = {
+    enable = true;
+    startWhenNeeded = false;
+    authorizedKeysInHomedir = true;
+    settings = {
+      PermitRootLogin = "prohibit-password";
+      PasswordAuthentication = false;
+      KbdInteractiveAuthentication = false;
+      AllowTcpForwarding = false;
+    };
+  };
   files = previous: {
-    links = builtins.toJSON (builtins.fromJSON (builtins.readFile ../tests/fixtures/closed.json)).links;
+    links = builtins.toJSON (builtins.fromJSON (builtins.readFile ../tests/fixtures/native.json)).links;
     profile = (if previous then "# fallback lab profile\n" else "") + ''
       schema_version = 1
       enabled = true
@@ -50,6 +75,9 @@ let
       "lab/traffic.py".source = ./traffic.py;
       "lab/wire.py".source = ./wire.py;
       "lab/loss.py".source = ./loss.py;
+      "lab/adapter.py".source = ./adapter.py;
+      "lab/listener.py".source = ./listener.py;
+      "lab/sshd-path".text = sshd;
     };
     system.stateVersion = "25.11";
   };
@@ -61,8 +89,9 @@ let
     environment.etc = {
       "lab/kernel.py".source = ./kernel.py;
       "lab/capture.py".source = ./capture.py;
-      "lab/adapter.py".source = ./adapter.py;
-      "lab/expected.json".source = ../tests/fixtures/closed.json;
+      "lab/budget.py".source = ./budget.py;
+      "lab/tools.json".text = builtins.toJSON (tools input);
+      "lab/expected.json".source = ../tests/fixtures/native.json;
     };
     system.activationScripts.labFiles = {
       deps = [ "etc" ];
@@ -86,13 +115,7 @@ let
       ExecStopPost = "";
     };
     systemd.services.tailscaled-set.enable = false;
-    services.openssh.authorizedKeysInHomedir = true;
-    services.openssh.settings = {
-      PermitRootLogin = "prohibit-password";
-      PasswordAuthentication = false;
-      KbdInteractiveAuthentication = false;
-      AllowTcpForwarding = false;
-    };
+    services.openssh = ssh;
     boot.kernel.sysctl."net.ipv4.conf.all.rp_filter" = 0;
   };
   mkQualification = { candidate, previous }:
@@ -106,12 +129,24 @@ let
       nodes = {
         dut = protected false candidate;
         fallback = protected true previous;
-        peer = { ... }: { services.resolved.enable = false; };
-        control = { ... }: { services.resolved.enable = false; };
+        peer = { ... }: {
+          services.resolved.enable = false;
+          # Exercise the supported bare SYN, not ECN or TCP Fast Open.
+          boot.kernel.sysctl = { "net.ipv4.tcp_ecn" = 0; "net.ipv4.tcp_fastopen" = 0; };
+        };
+        control = { ... }: {
+          services.resolved.enable = false;
+          services.openssh = ssh;
+          systemd.slices.vpnrecovery.description = "Private SSH precheck";
+          systemd.services.sshd.serviceConfig.Slice = "vpnrecovery.slice";
+        };
       };
       testScript = ''
         candidate_package = "${artifacts.package candidate}"
         previous_package = "${artifacts.package previous}"
+        lab_library = "${checks}"
+        lab_fixture = "${../tests/fixtures/native.json}"
+        candidate_tools = ${builtins.toJSON (tools candidate)}
       '' + builtins.readFile ./scenarios.py;
     };
 in {

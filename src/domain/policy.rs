@@ -12,6 +12,26 @@ pub const UPLINK: &str = "uplink0";
 pub const DNS4: Ipv4Addr = Ipv4Addr::new(100, 100, 100, 100);
 pub const DNS6: Ipv6Addr = Ipv6Addr::new(0xfd7a, 0x115c, 0xa1e0, 0, 0, 0, 0, 0x53);
 
+/// A separate, kernel-only listener observation. It is not a stateless Rule:
+/// neither a Packet nor a client-supplied key can assert set membership.
+#[derive(Clone, Copy)]
+pub(crate) struct Handshake {
+    pub peer: IpAddr,
+}
+
+impl Handshake {
+    pub const CAPACITY: usize = 128;
+    pub const SECONDS: u64 = 2;
+
+    pub fn protocol(self) -> &'static str {
+        if self.peer.is_ipv4() { "ip" } else { "ip6" }
+    }
+
+    pub fn family(self) -> u8 {
+        if self.peer.is_ipv4() { 4 } else { 6 }
+    }
+}
+
 /// Host wiring, not a way to add application exceptions. Bound by the service
 /// manager for the two privileged roles. No URLs, commands or filter text.
 #[derive(Deserialize, Clone, PartialEq, Eq)]
@@ -24,6 +44,17 @@ pub struct Links {
     pub transport: Vec<IpAddr>,
 }
 impl Links {
+    pub(crate) fn handshakes(&self) -> [Handshake; 2] {
+        [
+            Handshake {
+                peer: self.recovery4.into(),
+            },
+            Handshake {
+                peer: self.recovery6.into(),
+            },
+        ]
+    }
+
     pub fn valid(&self) -> bool {
         contains("100.64.0.0/10", self.recovery4.into())
             && self.recovery4 != DNS4

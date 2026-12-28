@@ -132,7 +132,7 @@ def pinned(revision, tree):
                    ('artifact.nix', 'bundle.py', 'module.nix', 'units.nix')}
     files = {str(p.relative_to(ROOT)): file(p) for p in (ROOT / 'systemd').rglob('*') if p.is_file()}
     files['policy/profile.example.toml'] = file('examples/profile.example.toml')
-    lab_links = decode((ROOT / 'tests/fixtures/closed.json').read_bytes())['links']
+    lab_links = decode((ROOT / 'tests/fixtures/native.json').read_bytes())['links']
     return source, integration, files, digest(canonical(lab_links))
 
 
@@ -190,10 +190,17 @@ def interval(record, now):
 
 def observations(record):
     # Separate evidence on both sides, with positive controls per family.
-    distinct(case[key] for phase in ('lab', 'hardware')
-             for case in record[phase]['cases'].values()
-             for key in ('subject_capture', 'peer_capture', 'observations'))
-    distinct(event['trace'] for event in record['timings'].values())
+    evidence = [event['trace'] for event in record['timings'].values()]
+    for phase in ('lab', 'hardware'):
+        for case in record[phase]['cases'].values():
+            evidence.extend(case[key] for key in ('subject_capture', 'peer_capture', 'observations'))
+        for sample in record[phase]['endpoint_timings'].values():
+            evidence.append(sample['trace'])
+            reads = sample['json_before_ns'] + sample['text_ns'] + sample['json_after_ns']
+            require(reads <= sample['bracket_ns'])
+            require(sample['mutation_ns'] + sample['bracket_ns'] <= sample['through_read_ns']
+                    < sample['total_ns'])  # validation after the final read
+    distinct(evidence)
     for event in record['timings'].values():
         origin = event['oldest_ms']
         ceiling = origin + 10_000

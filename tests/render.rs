@@ -29,11 +29,8 @@ add set inet vpn_guard lease { type iface_index; flags timeout; }
 fn inventory_matches_independent_dual_stack_fixture_in_order() {
     let batch = base(Some(&wiring())).unwrap();
     let closed = base(None).unwrap();
-    let mut lines = batch
-        .strip_prefix(closed.as_str())
-        .unwrap()
-        .lines()
-        .enumerate();
+    let mut lines = batch.strip_prefix(closed.as_str()).unwrap().lines();
+    let mut number = 0;
     let data = "meta l4proto { tcp, udp } th dport != { 53, 853 }";
     let tunnel = "meta oifname \"tailscale0\"";
     let transport =
@@ -65,10 +62,26 @@ fn inventory_matches_independent_dual_stack_fixture_in_order() {
         ),
     ] {
         let mut check = |predicate: String| {
-            let (i, line) = lines.next().unwrap();
+            let i = number;
+            number += 1;
+            let rule = if let Some(service) = predicate.strip_prefix(transport) {
+                if i == 2 {
+                    assert_eq!(lines.next(), Some("add chain inet vpn_guard transport"));
+                    assert_eq!(
+                        lines.next().unwrap(),
+                        format!(
+                            "add rule inet vpn_guard output {transport} jump transport comment \"guard-transport\""
+                        )
+                    );
+                }
+                format!("transport{service}")
+            } else {
+                format!("output {predicate}")
+            };
+            let line = lines.next().unwrap();
             assert_eq!(
                 line,
-                format!("add rule inet vpn_guard output {predicate} accept comment \"guard-{i}\"")
+                format!("add rule inet vpn_guard {rule} accept comment \"guard-{i}\"")
             );
         };
         let dst = format!("{family} daddr");
@@ -95,6 +108,32 @@ fn inventory_matches_independent_dual_stack_fixture_in_order() {
             "{tunnel} meta skuid 39801 {dst} {global} tcp dport 443"
         ));
         check(format!("{tunnel} meta oif @lease {dst} {global} {data}"));
+    }
+    assert_eq!(
+        lines.next(),
+        Some(
+            "add chain inet vpn_guard recovery_observe { type filter hook input priority 10; policy accept; }"
+        )
+    );
+    for (ip, family, peer) in [("ip", 4, "100.64.1.2"), ("ip6", 6, "fd7a:115c:a1e0::2")] {
+        assert_eq!(
+            lines.next().unwrap(),
+            format!(
+                "add set inet vpn_guard recovery{family} {{ typeof {ip} daddr . tcp sport . ct id; flags dynamic,timeout; timeout 2s; size 128; }}"
+            )
+        );
+        assert_eq!(
+            lines.next().unwrap(),
+            format!(
+                "add rule inet vpn_guard recovery_observe iifname \"tailscale0\" {ip} saddr {peer} tcp dport 22 tcp flags == syn ct direction original ct state new socket cgroupv2 level 1 \"vpnrecovery.slice\" add @recovery{family} {{ {ip} daddr . tcp sport . ct id }} comment \"guard-syn{family}\""
+            )
+        );
+        assert_eq!(
+            lines.next().unwrap(),
+            format!(
+                "add rule inet vpn_guard output oifname \"tailscale0\" meta skuid 0 {ip} daddr {peer} tcp sport 22 tcp flags == syn,ack ct direction reply ct state established {ip} saddr . tcp dport . ct id @recovery{family} accept comment \"guard-synack{family}\""
+            )
+        );
     }
     assert_eq!(lines.next(), None);
 }

@@ -27,6 +27,13 @@ def fixture(api, schema, pins):
     record.update(source=source, finished_at='2030-01-02T03:00:00Z',
                   reviewed_at='2030-01-02T04:00:00Z', expires_at='2030-01-10T00:00:00Z')
     record['costs']['samples'] = 3600
+    # Just inside each strict deadline so each limit is tested independently.
+    for phase in ('lab', 'hardware'):
+        for sample in record[phase]['endpoint_timings'].values():
+            sample.update(mutation_ns=149_999_999, json_before_ns=149_999_999,
+                          text_ns=149_999_999, json_after_ns=149_999_999,
+                          bracket_ns=449_999_999, through_read_ns=599_999_999,
+                          total_ns=1_999_999_999)
     for table in ('measured', 'budget'):
         record['costs'][table]['https_per_hour'] = 13200
         record['costs'][table]['dns_per_hour'] = 26400
@@ -118,6 +125,26 @@ def run(api, schema):
         ('lab.cases.boot.positive6', 0), ('lab.cases.boot.leaks', 1),
         ('lab.cases.dns.capture_drops', 1), ('hardware.cases.verifier.result', 'failed'),
         ('hardware.cases.verifier.peer_capture', data['lab']['cases']['dns']['peer_capture']),
+        ('lab.cases.recovery_fresh.trials6', 0), ('hardware.cases.recovery_preexisting.trials4', 0),
+        ('lab.cases.recovery_wrong_listener_slice.positive4', 0),
+        ('hardware.cases.recovery_wrong_peer.positive6', 0),
+        ('lab.cases.recovery_expiry.result', 'simulated'),
+        ('hardware.cases.recovery_restored.result', 'skipped'),
+        ('hardware.cases.recovery_application_closed.leaks', 1), ('lab.cases.recovery_rollback.leaks', 1),
+        ('lab.endpoint_timings.1.mutation_ns', 150_000_000),
+        ('hardware.endpoint_timings.2.json_before_ns', 150_000_000),
+        ('lab.endpoint_timings.64.text_ns', 150_000_000),
+        ('hardware.endpoint_timings.64.json_after_ns', 150_000_000),
+        ('lab.endpoint_timings.2.text_ns', 0),
+        ('hardware.endpoint_timings.1.bracket_ns', 450_000_000),
+        ('lab.endpoint_timings.64.through_read_ns', 600_000_000),
+        ('hardware.endpoint_timings.64.total_ns', 2_000_000_000),
+        ('lab.endpoint_timings.1.bracket_ns', 449_999_996),
+        ('hardware.endpoint_timings.2.through_read_ns', 599_999_997),
+        ('lab.endpoint_timings.64.total_ns', 599_999_999),
+        ('hardware.endpoint_timings.64.trace', data['lab']['endpoint_timings']['1']['trace']),
+        ('lab.endpoint_timings.2.trace', data['timings']['expiry']['trace']),
+        ('hardware.endpoint_timings.1.trace', data['hardware']['cases']['recovery_fresh']['observations']),
         ('timings.expiry.through_ms', 10050), ('timings.expiry.detected_ms', 4200),
         ('timings.expiry.last_allowed_ms', 4100), ('costs.max_recheck_ms', 3001),
         ('costs.locked.https_per_hour', 1), ('costs.locked_samples', 3599),

@@ -1,5 +1,6 @@
 //! The writer owns one authenticated connection, one epoch and at most one
 //! pending attempt. Neither clients nor the server may cancel a started write.
+mod budget;
 use crate::{
     domain::{
         identity::{Observed, Stamp},
@@ -8,6 +9,7 @@ use crate::{
     },
     protocol::worker::{FAILED, Proof, Receipt, Request},
 };
+pub use budget::Budget;
 use std::sync::atomic::{AtomicBool, Ordering};
 use uuid::Uuid;
 
@@ -174,6 +176,9 @@ impl Writer {
             active: None,
         };
         writer.close(backend).await?;
+        if !backend.live() {
+            return Err(FAILED);
+        }
         Ok(writer)
     }
     pub fn epoch(&self) -> Epoch {
@@ -194,7 +199,17 @@ impl Writer {
         self.pending = None;
         self.active = None;
         self.confirmed = false;
-        if backend.write(Change::Close).await?.is_some() {
+        // Even a disconnected peer or regressed clock must not suppress a
+        // physical close. Never turn its late result into an acknowledgement.
+        let start = backend.now();
+        let previous = self.last_ms;
+        if backend.write(Change::Close).await?.is_some()
+            || start < previous
+            || self
+                .time(backend)?
+                .checked_sub(start)
+                .is_none_or(|ms| ms >= lease::WRITE_BUDGET)
+        {
             return Err(FAILED);
         }
         self.confirmed = true;
@@ -217,6 +232,7 @@ impl Writer {
             || !backend.resolver_matches(&check.proof.path)
             || backend.profile()? != check.proof.profile
             || backend.events()? != check.events
+            || !backend.live()
         {
             return Err(FAILED);
         }
@@ -273,7 +289,14 @@ impl Writer {
         if let Some(pending) = self.pending {
             self.current(backend, pending)?;
         }
-        if !backend.live() {
+        let end = self.time(backend)?;
+        if !backend.live()
+            || end - start >= lease::WRITE_BUDGET
+            || self.active.is_some_and(|a| end >= a.until)
+            || self
+                .pending
+                .is_some_and(|p| lease::remaining(p.proof.ticket.start_ms, end) == 0)
+        {
             return Err(FAILED);
         }
         Ok(())
@@ -283,7 +306,12 @@ impl Writer {
         backend: &mut impl Backend,
         request: Request,
     ) -> Result<Receipt, &'static str> {
-        let result = self.dispatch(backend, request).await;
+        let result = self.dispatch(backend, request).await.and_then(|receipt| {
+            if !backend.live() || !receipt.current_for(request, self.time(backend)?) {
+                return Err(FAILED);
+            }
+            Ok(receipt)
+        });
         if result.is_err() {
             self.retire(backend).await?;
         }
@@ -301,7 +329,11 @@ impl Writer {
             if self.epoch.session != epoch.session || epoch.generation <= self.epoch.generation {
                 return Err(FAILED);
             }
+            let start = self.time(backend)?;
             self.close(backend).await?;
+            if !backend.live() || self.time(backend)? - start >= lease::WRITE_BUDGET {
+                return Err(FAILED);
+            }
             self.epoch = epoch;
             return Ok(Receipt::Closed { epoch });
         }
@@ -377,6 +409,9 @@ impl Writer {
                     .ok_or(FAILED)?;
                 self.current(backend, check)?;
                 let observed = self.time(backend)?;
+                if self.active.is_some_and(|a| observed >= a.until) {
+                    return Err(FAILED);
+                }
                 let until = entry
                     .confirmed(
                         proof.path.index,

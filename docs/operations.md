@@ -12,6 +12,7 @@ or physically and use the independent console. Do not remove the filter.
 | --- | --- | --- |
 | Authority and compatibility | [Source map](architecture.md#source-map), [behavior matrix](migration.md), [decision](decisions/0003-boundaries.md) | One package, seven module roots, three executables, v1 control and separate research view. Only the guard or worker may own the writer, never both. |
 | Closed policy | [Network contract](network-policy.md), `tests/readback.rs`, `tests/native_policy.rs` | Match the intended ordered predicates and same-handle socket levels across both representations. Timer and ND behavior need real packet confirmation. |
+| Recovery while closed | [Independent trials](../qualification/README.md#closed-ssh-trials), `tests/recovery_handshake.rs` | Require both the observed listener for new SYN-ACKs and the connected socket for ordinary replies. Neither proves permission for applications. |
 | Revocation | [Worker traces](worker.md), [commands](status.md), `tests/lifecycle.rs`, `tests/native_lease.rs` | Bind named timers to both numeric samples. Lock wins admission over normal work. Reap or fence helpers. No automatic replay, even after interrupted removal. Unknown is not locked. |
 | Effective path | [Provider](provider.md), [privacy](privacy.md), `tests/path_evidence.rs`, `tests/native_routes.rs` | Compare complete dual-stack rules and tables, effective UID paths, resolver and exit identity around observations. One static namespace only. |
 | Installation and qualification | [Exact staging](installation.md), [packet lab](../qualification/README.md), [evidence gate](qualification.md) | Verify opt bytes through unit projection and installed state. Keep Cargo development, lab wiring and real host approvals separate. |
@@ -28,7 +29,7 @@ git rev-parse HEAD 'HEAD^{tree}'
 nix develop --no-update-lock-file --command bash ci/check.sh
 ```
 
-Require clean status, 21 matching integration suites and 112 named passes per
+Require clean status, 24 matching integration suites and 134 named passes per
 runner, no skips, the offline examples, and a checked unsigned archive. Stop
 on any mismatch. After preparation, to repeat individual checks **offline**
 enter `nix develop --offline --no-update-lock-file` and run:
@@ -48,11 +49,13 @@ nix flake check --offline --no-update-lock-file
 nix eval --offline --no-update-lock-file --raw .#qualification.x86_64-linux.drvPath
 python3 -IB qualification/evidence.py --self-test
 python3 -IB qualification/adapter_test.py
+python3 -IB qualification/recovery_test.py
 ```
 
 Both synthetic replays should return `true` for the structural closed table
-and path. The Python suite checks paired listings, timers and packet controls
-using synthetic inputs only. No grant is requested. The derivation path means
+and path. The Python suites check paired listings, listener identity, SSH
+transcripts, packet controls and size-specific timers using synthetic inputs
+only. No grant is requested. The derivation path means
 **evaluation only**. Never build that placeholder as a qualification run.
 Record revision, tools, complete logs,
 all 16 member digests including the manifest, and whole-tar SHA-256 privately.
@@ -76,8 +79,15 @@ A local rebuild or two copies from one cache are not independent builds.
    and worker stopped may the lab hold the writer fence and install a test
    element. This is not a provider verification. Require the exact
    live name and both index mappings. The deliberately unresolved old index
-   after recreation is a denial test only. Never attach a privileged runner
-   to unreviewed changes.
+   after recreation is a denial test only. Require new, non-multiplexed SSH
+   and a confirmed surviving session after lock, missing profile and rollback
+   on both families. Verify the timed key appeared, then expired without reset.
+   A wrong source or wrong listener slice must get no reply despite successful
+   unguarded prechecks. Check applications independently. Run the separate
+   [size trials](../qualification/README.md#closed-policy-costs) on pinned
+   tools and real service slices at 1, 2 and 64 endpoints. Reject even one
+   late call or incomplete bracket. Never attach a privileged runner to
+   unreviewed changes.
 3. With authorization, the host and provider owners separately qualify the
    exact bytes, all helper closures, generated units and **real** root-owned
    policy. Require the [host prerequisites](recovery.md), independent console,
@@ -121,7 +131,9 @@ vpnctl --json status
   `nft -a -n list table inet vpn_guard` with two reads of
   `nft -a -j -n list table inet vpn_guard`. Compare the complete ordered
   [policy](network-policy.md), handles, level-one slices and empty lease when
-  closed. A matching count alone is insufficient. Compare `ip -j -d link show`, `ip -j -4 rule show`,
+  closed. Check all three key samples independently. Short-lived listener
+  keys are not application leases. A matching count alone is insufficient.
+  Compare `ip -j -d link show`, `ip -j -4 rule show`,
   `ip -j -4 route show table all` and their IPv6 equivalents with the qualified
   [topology](provider.md#which-paths-are-observed). Check both UID lookups,
   resolver identity and event continuity. A lookup is not a packet observation.

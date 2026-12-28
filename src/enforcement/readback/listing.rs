@@ -1,6 +1,6 @@
 //! Match the complete numeric text dialect against a policy-checked JSON view.
 //! No substring search: a selector in a comment or on a neighbour cannot count.
-use super::{Entry, FAILED, Result, TABLE, TUNNEL, View};
+use super::{Entry, FAILED, Result, TABLE, TUNNEL, View, recovery};
 use serde_json::Value;
 
 fn operand(value: &Value) -> Result<String> {
@@ -22,14 +22,43 @@ fn operand(value: &Value) -> Result<String> {
     }
 }
 
+fn tuple(value: &Value) -> Result<String> {
+    let [address, port, id] = value["concat"].as_array().ok_or(FAILED)?.as_slice() else {
+        return Err(FAILED);
+    };
+    Ok(format!(
+        "{} {} . tcp {} . ct {}",
+        address["payload"]["protocol"].as_str().ok_or(FAILED)?,
+        address["payload"]["field"].as_str().ok_or(FAILED)?,
+        port["payload"]["field"].as_str().ok_or(FAILED)?,
+        id["ct"]["key"].as_str().ok_or(FAILED)?
+    ))
+}
+
 // Called only on expressions already equal to the typed JSON expectations.
 // Level 1 is an additional obligation imposed on the independent text read.
 fn expression(expr: &Value) -> Result<String> {
     if expr.get("accept").is_some() {
         return Ok("accept".into());
     }
+    if let Some(target) = expr["jump"]["target"].as_str() {
+        return Ok(format!("jump {target}"));
+    }
+    if let Some(set) = expr.get("set") {
+        return Ok(format!(
+            "add {} {{ {} }}",
+            set["set"].as_str().ok_or(FAILED)?,
+            tuple(&set["elem"])?
+        ));
+    }
     let m = &expr["match"];
     let (left, right) = (&m["left"], &m["right"]);
+    if left.get("concat").is_some() {
+        return Ok(format!("{} {}", tuple(left)?, operand(right)?));
+    }
+    if left["payload"]["field"] == "flags" {
+        return Ok(format!("tcp flags == {:#x}", right.as_u64().ok_or(FAILED)?));
+    }
     if left.get("socket").is_some() {
         return Ok(format!("socket cgroupv2 level 1 {right}"));
     }
@@ -42,7 +71,7 @@ fn expression(expr: &Value) -> Result<String> {
     }
     let selector = if let Some(key) = left["meta"]["key"].as_str() {
         match key {
-            "oifname" => return Ok(format!("oifname {right}")),
+            "oifname" | "iifname" => return Ok(format!("{key} {right}")),
             "oif" => key.to_owned(),
             _ => format!("meta {key}"),
         }
@@ -124,33 +153,64 @@ pub(super) fn verify(bytes: &[u8], view: &View, first: Option<Entry>) -> Result<
         timer(lines.next().ok_or(FAILED)?, first.ok_or(FAILED)?, last)?;
     }
     expect(&mut lines, "}")?;
-    for name in ["output", "forward"] {
+    for set in view
+        .base
+        .iter()
+        .filter_map(|row| row.get("set"))
+        .filter(|set| set["name"] != "lease")
+    {
+        let name = set["name"].as_str().ok_or(FAILED)?;
+        expect(
+            &mut lines,
+            &format!("set {name} {{ # handle {}", set["handle"]),
+        )?;
+        expect(
+            &mut lines,
+            &format!("typeof {}", tuple(&set["type"]["typeof"])?),
+        )?;
+        expect(&mut lines, &format!("size {}", set["size"]))?;
+        expect(&mut lines, "flags dynamic,timeout")?;
+        expect(&mut lines, &format!("timeout {}s", set["timeout"]))?;
+        recovery::text(name, &mut lines)?;
+    }
+    for chain in view.base.iter().filter_map(|row| row.get("chain")) {
+        let name = chain["name"].as_str().ok_or(FAILED)?;
         expect(
             &mut lines,
             &format!("chain {name} {{ # handle {}", handle("chain", name)?),
         )?;
-        expect(
-            &mut lines,
-            &format!("type filter hook {name} priority 10; policy drop;"),
-        )?;
-        if name == "output" {
-            for rule in view.base.iter().filter_map(|row| row.get("rule")) {
-                let expressions = rule["expr"]
-                    .as_array()
-                    .ok_or(FAILED)?
-                    .iter()
-                    .map(expression)
-                    .collect::<Result<Vec<_>>>()?;
-                expect(
-                    &mut lines,
-                    &format!(
-                        "{} comment {} # handle {}",
-                        expressions.join(" "),
-                        rule["comment"],
-                        rule["handle"]
-                    ),
-                )?;
-            }
+        if name == "recovery_observe" {
+            expect(
+                &mut lines,
+                "type filter hook input priority 10; policy accept;",
+            )?;
+        } else if name != "transport" {
+            expect(
+                &mut lines,
+                &format!("type filter hook {name} priority 10; policy drop;"),
+            )?;
+        }
+        for rule in view
+            .base
+            .iter()
+            .filter_map(|row| row.get("rule"))
+            .filter(|rule| rule["chain"] == name)
+        {
+            let expressions = rule["expr"]
+                .as_array()
+                .ok_or(FAILED)?
+                .iter()
+                .map(expression)
+                .collect::<Result<Vec<_>>>()?;
+            expect(
+                &mut lines,
+                &format!(
+                    "{} comment {} # handle {}",
+                    expressions.join(" "),
+                    rule["comment"],
+                    rule["handle"]
+                ),
+            )?;
         }
         expect(&mut lines, "}")?;
     }

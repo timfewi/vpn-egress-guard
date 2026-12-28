@@ -8,7 +8,7 @@ use crate::{
     enforcement::{
         nft::Filter,
         readback::Identity,
-        worker::{Backend, Binding, Change, Entry, Writer},
+        worker::{Backend, Binding, Budget, Change, Entry, Writer},
     },
     platform::{
         clock::{boottime, sample},
@@ -180,8 +180,9 @@ impl Backend for Linux<'_> {
         routes::sample(self.monitor).await
     }
     async fn inspect(&mut self, expected: Option<Binding>) -> Result<Option<Entry>, &'static str> {
+        let budget = Budget::new(sample(), false);
         let tunnel = expected.map(|binding| self.tunnel(binding)).transpose()?;
-        self.filter.inspect(tunnel).await
+        self.filter.checked(budget, tunnel).await
     }
     async fn write(&mut self, change: Change) -> Result<Option<Entry>, &'static str> {
         match change {
@@ -190,7 +191,12 @@ impl Backend for Linux<'_> {
                 Ok(None)
             }
             Change::Install { binding, ttl_ms } => {
-                self.filter.install(self.tunnel(binding)?, ttl_ms).await
+                let budget = Budget::new(sample(), true);
+                let tunnel = self.tunnel(binding)?;
+                if !self.live() {
+                    return Err(FAILED);
+                }
+                self.filter.install(budget, tunnel, ttl_ms).await
             }
         }
     }
@@ -205,6 +211,9 @@ async fn session(
     let mut changes = backend.monitor.subscribe();
     let mut tick = interval(Duration::from_millis(500));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    if !backend.live() {
+        return Err(FAILED);
+    }
     send(
         s,
         Receipt::Closed {

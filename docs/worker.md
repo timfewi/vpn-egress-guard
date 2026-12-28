@@ -50,7 +50,10 @@ service UID. The worker has no public control listener or HTTP duties.
    owner may touch the table. Reject incompatible concurrent firewall managers.
 4. Verify readback shape, priority, chains, drop policies, rule order and lease
    references. Compare the entire kernel image captured just after installation,
-   except metadata and the expiring element. Require exactly the expected
+   including static metadata, set schemas, labels and handles. Separately
+   validate the [time-varying listener observations](network-policy.md#listener-evidence-not-an-inbound-permission)
+   in each view and discard their keys. Churn, exhaustion and the appearance
+   of new keys after reset never signal permission. For the lease require exactly the expected
    index, timeout and a safe positive remaining lifetime. The kernel key
    remains numeric even when the element is printed as `tailscale0`. Before
    installation (or an active inspection), query that fixed name on the local
@@ -106,6 +109,56 @@ This is fault detection, not a way to make suspend safe. Inhibit sleep.
 | Verification | Target 3000 between starts, never overlap checks. Wake for inspection 20 ms before that target or at the earlier 500 ms idle audit. A slow check, audit or dispatch can still delay the next start. No status request starts one. |
 | TTL / write | Absolute maximum oldest start + 10000. Recompute just before submission, reserving 2000. Confirm strictly before 2000 elapses, respecting `network-policy.md` rounding bounds. |
 
+### From request to helpers
+
+The private client in `controller/worker_client.rs` sends one typed request.
+`enforcement/service.rs` serializes it through `Writer::handle`. Only its Linux
+backend reaches `Filter` in `enforcement/nft.rs` and the fixed executable in
+`platform/process.rs`. The boot guard and worker share a writer lock. The
+following are successful-path **helper** budgets, not measured latencies:
+
+| Path | Serial nft invocations | Other helpers | Requested helper time (ms) |
+| --- | ---: | --- | ---: |
+| Guard initialize | total-drop reset then wired reset, 4 each | none | 600 + 600 |
+| Guard close, worker start, new session, explicit close or retirement (each) | 1 replacement + 3 reads | none | 600 |
+| Idle or requested inspect | 3 reads | none | 450 |
+| Prepare | audit (3) | one route sample | 450 + 450 |
+| Submit | audit (3), then install (1 + 3) after path checks | one route sample | 450 + 450 + 600 |
+
+For each path sample, `platform/routes.rs` joins link state and both families.
+Per family it joins all-table routes, rules, and two destinations (sentinel
+and resolver) each queried for two UIDs: 13 read-only `ip` processes in one
+concurrent wave. Each has 450 ms, not an assurance the wave finishes in 450:
+spawns, parsing, file checks and scheduling can serialize. Even the nominal
+pre-submit audit plus route wave could exceed the controller's 500 ms reserve.
+Recompute and reject, never round up or issue a shorter unrequested grant.
+An idle audit already running, a failed operation, reaping and one or more
+serialized recovery attempts can also outlast the client exchange. Never
+infer closure from a client timeout or send another mutation past a fence.
+
+The pure `worker::Budget` tracks both clocks from one origin and from each
+preceding boundary. The Linux adapter charges the preflight, enforces the
+450 ms read bracket and 600 ms mutation-plus-read envelope, including gaps,
+and shortens each remaining command allowance to at most 150 ms. Equality
+at a deadline is too late. Measure from **before** spawn through pipe I/O,
+exit and reap. Recheck a ready result after polling. A failed operation may
+use a separate 150 ms to kill and wait, never to obtain a successful result.
+Synchronous spawn cannot be preempted. No receipt is returned on a missed
+deadline. A post-read device check, parsing and baseline comparison must
+also finish within the original 2000 ms. Three individual 512 KiB ceilings
+allow at most 1.5 MiB of raw listing bytes per bracket, not including decoded
+trees. The [grouped policy](network-policy.md#transport-dispatch) keeps five
+socket selectors at every supported size, not constant parsing time.
+
+On error, `Writer::retire` invalidates pending and active authority **before**
+attempting a physical reset. Late or disconnected closes cannot mint an
+acknowledgement. A successful reset discards the old table including both
+observation sets, while a failed reset discards the baseline. A subsequent
+reset may establish new handles. Inspection or renewal may not. Both ends
+compare typed receipts to the current request and check expiry, including
+after queueing. The controller still checks its own generation, pending lock,
+path and original deadline before publishing readiness.
+
 File sync, kernel scheduling, process creation and uninterruptible sleep do
 not have hard real-time guarantees. Require bounded local storage and qualify
 these bounds on the actual host. The helper fence is set before spawn. Only
@@ -120,6 +173,19 @@ No code can undo earlier traffic by detecting that later. Measure the actual
 last packet and effective expiry, not just the error or the close receipt.
 
 ### Reproducible synthetic traces
+
+Run `cargo test --locked --offline --test policy_budget` or
+`bazel test --lockfile_mode=error //:policy_budget_test`. The independent
+fixture grows from 1 to 64 endpoints, up to 128 distinct keys per family
+in **each** sample, with closed and active brackets. Check the 512 KiB edge
+by padding each view and then adding one byte. Mutate the last key and a
+late transport handle. Inject 149 vs 150 ms, a reduced 23 ms final allowance,
+1999 vs 2000 ms confirmation, skew, a session lost during close, replacement,
+an expired lease amid valid new keys, and an unreaped writer. Expect no
+second writer and no stale or extended grant. These fixtures cannot establish
+actual cgroup lookup time, helper scheduling, cleanup or effective kernel
+expiry. Measure at 1, 2 and 64 endpoints with the installed pinned tools
+and real slices in the isolated lab before considering enablement.
 
 `cargo test --locked --offline --test lifecycle` checks timestamps in elapsed
 milliseconds. These are injected delays, not performance or packet results.

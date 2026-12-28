@@ -1,11 +1,11 @@
 //! The only kernel adapter. A zero exit status alone is not an acknowledgement.
 use crate::{
-    domain::{lease, policy::Links},
+    domain::policy::Links,
     enforcement::{
         readback::{self, TABLE, View},
         render,
         service::Tunnel,
-        worker::{Entry, Fence},
+        worker::{Budget, Entry, Fence},
     },
     platform::{clock, process},
     protocol::worker::FAILED,
@@ -14,18 +14,30 @@ use std::time::Duration;
 use tokio::process::Command;
 
 const NFT: &str = "/run/current-system/sw/bin/nft";
-// One mutation and three observations, serialized. Failed commands may also
-// spend 150 ms reaping. Never implement an aggregate timeout by dropping one.
-const COMMAND: Duration = Duration::from_millis(150);
+const JSON: &[&str] = &["-a", "-j", "-n", "list", "table", "inet", TABLE];
+const TEXT: &[&str] = &["-a", "-n", "list", "table", "inet", TABLE];
 static HELPER: Fence = Fence::new();
-async fn invoke(args: &[&str], input: &[u8]) -> Result<Vec<u8>, &'static str> {
+
+// Never implement an aggregate timeout by dropping an in-flight child. The
+// cleanup allowance is for reaping only and cannot rescue a late result.
+async fn invoke(budget: &mut Budget, args: &[&str], input: &[u8]) -> Result<Vec<u8>, &'static str> {
+    let allowance = budget.begin(clock::sample())?;
     let flight = HELPER.enter()?;
-    let result = process::invoke(Command::new(NFT), args, input, COMMAND).await;
+    let result = process::invoke(
+        Command::new(NFT),
+        args,
+        input,
+        Duration::from_millis(allowance),
+    )
+    .await;
     if !matches!(result, Err(process::Failure::Unconfirmed)) {
         flight.reaped();
     }
-    result.map_err(|_| FAILED)
+    let output = result.map_err(|_| FAILED)?;
+    budget.complete(clock::sample())?;
+    Ok(output)
 }
+
 pub(super) struct Filter {
     links: Option<Links>,
     closed: Option<View>,
@@ -37,77 +49,63 @@ impl Filter {
             closed: None,
         }
     }
-    async fn apply(&self, batch: String) -> Result<(), &'static str> {
-        invoke(&["-f", "-"], batch.as_bytes()).await.map(|_| ())
-    }
-    async fn read(&self) -> Result<Vec<u8>, &'static str> {
-        invoke(&["-a", "-j", "-n", "list", "table", "inet", TABLE], &[]).await
-    }
     async fn observe(
         &self,
-        start: (u64, u64),
+        budget: &mut Budget,
         tunnel: Option<Tunnel<'_>>,
     ) -> Result<View, &'static str> {
-        let before = self.read().await?;
-        let listing = invoke(&["-a", "-n", "list", "table", "inet", TABLE], &[]).await?;
-        let after = self.read().await?;
+        let before = invoke(budget, JSON, &[]).await?;
+        let listing = invoke(budget, TEXT, &[]).await?;
+        let after = invoke(budget, JSON, &[]).await?;
         let identity = tunnel.map(Tunnel::finish).transpose()?;
-        let sampled = clock::sample();
-        let continuous = lease::continuous(start, sampled);
-        let view = match identity {
+        // Sample only after checking both sides of device/event continuity.
+        let elapsed = budget.check(clock::sample())?;
+        match identity {
             Some(id) => readback::observe_lease(
                 &before,
                 &listing,
                 &after,
                 self.links.as_ref().ok_or(FAILED)?,
-                continuous,
+                true,
                 id,
-                sampled.0.checked_sub(start.0).ok_or(FAILED)?,
-            )?,
-            None => readback::observe(&before, &listing, &after, self.links.as_ref(), continuous)?,
-        };
-        let end = clock::sample();
-        if !lease::continuous(start, end) || end.0 - start.0 >= lease::WRITE_BUDGET {
-            return Err(FAILED);
+                elapsed,
+            ),
+            None => readback::observe(&before, &listing, &after, self.links.as_ref(), true),
         }
-        Ok(view)
     }
     pub(super) async fn reset(&mut self) -> Result<(), &'static str> {
+        let mut budget = Budget::new(clock::sample(), true);
         self.closed = None;
-        let start = clock::sample();
-        self.apply(render::base(self.links.as_ref())?).await?;
-        let view = self.observe(start, None).await?;
+        let batch = render::base(self.links.as_ref())?;
+        invoke(&mut budget, &["-f", "-"], batch.as_bytes()).await?;
+        let view = self.observe(&mut budget, None).await?;
+        budget.check(clock::sample())?;
         self.closed = Some(view);
         Ok(())
     }
-    pub(super) async fn inspect(
+    pub(super) async fn checked(
         &self,
+        mut budget: Budget,
         tunnel: Option<Tunnel<'_>>,
     ) -> Result<Option<Entry>, &'static str> {
-        self.checked(clock::sample(), tunnel).await
-    }
-    async fn checked(
-        &self,
-        start: (u64, u64),
-        tunnel: Option<Tunnel<'_>>,
-    ) -> Result<Option<Entry>, &'static str> {
-        let view = self.observe(start, tunnel).await?;
+        let view = self.observe(&mut budget, tunnel).await?;
         if !self.closed.as_ref().is_some_and(|v| v.same_base(&view)) {
             return Err(FAILED);
         }
+        budget.check(clock::sample())?;
         Ok(view.entry)
     }
     pub(super) async fn install(
         &self,
+        mut budget: Budget,
         tunnel: Tunnel<'_>,
         ttl: u64,
     ) -> Result<Option<Entry>, &'static str> {
         if self.links.is_none() || self.closed.is_none() {
             return Err(FAILED);
         }
-        let start = clock::sample();
-        self.apply(render::grant(tunnel.expected.index, ttl)?)
-            .await?;
-        self.checked(start, Some(tunnel)).await
+        let batch = render::grant(tunnel.expected.index, ttl)?;
+        invoke(&mut budget, &["-f", "-"], batch.as_bytes()).await?;
+        self.checked(budget, Some(tunnel)).await
     }
 }

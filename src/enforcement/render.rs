@@ -1,7 +1,7 @@
 //! Inert single-batch descriptions. Rendering does not authorize or apply changes.
 use crate::domain::address::{ALLOW6, DENY4, DENY6};
 use crate::domain::policy::{
-    CONTROLLER, Flow, Link, Links, Principal, Rule, TUNNEL, Target, UPLINK, rules,
+    CONTROLLER, Flow, Handshake, Link, Links, Principal, Rule, TUNNEL, Target, UPLINK, rules,
 };
 use std::fmt::Write;
 
@@ -12,7 +12,7 @@ const CLOSED: &str = "add table inet vpn_guard\n\
     add chain inet vpn_guard forward { type filter hook forward priority 10; policy drop; }\n\
     add set inet vpn_guard lease { type iface_index; flags timeout; }\n";
 
-fn predicate(row: Rule) -> String {
+fn identity(row: Rule) -> String {
     let name = match row.link {
         Link::Local => "lo",
         Link::Physical => UPLINK,
@@ -32,7 +32,11 @@ fn predicate(row: Rule) -> String {
             text.push_str(" meta skuid 0 socket cgroupv2 level 1 \"vpnrecovery.slice\"")
         }
     }
-    text.push_str(if row.v6 { " ip6 daddr " } else { " ip daddr " });
+    text
+}
+
+fn service(row: Rule) -> String {
+    let mut text = String::from(if row.v6 { "ip6 daddr " } else { "ip daddr " });
     match row.target {
         Target::Loopback => text.push_str(if row.v6 { "::1" } else { "127.0.0.0/8" }),
         Target::Exact(ip) => write!(text, "{ip}").unwrap(),
@@ -59,21 +63,62 @@ fn predicate(row: Rule) -> String {
     text
 }
 
-/// Replacing the table also removes every previous lease, even with valid wiring.
+fn handshakes(batch: &mut String, links: &Links) {
+    // Observe at input without issuing an inbound verdict. `add` does not
+    // refresh a live key. Only the exact inverse SYN-ACK gets this exception.
+    batch.push_str("add chain inet vpn_guard recovery_observe { type filter hook input priority 10; policy accept; }\n");
+    for pair in links.handshakes() {
+        let (family, ip, peer) = (pair.family(), pair.protocol(), pair.peer);
+        let key = format!("{ip} daddr . tcp sport . ct id");
+        writeln!(batch, "add set inet vpn_guard recovery{family} {{ typeof {key}; flags dynamic,timeout; timeout {}s; size {}; }}", Handshake::SECONDS, Handshake::CAPACITY).unwrap();
+        writeln!(
+            batch,
+            "add rule inet vpn_guard recovery_observe iifname \"{TUNNEL}\" {ip} saddr {peer} \
+            tcp dport 22 tcp flags == syn ct direction original ct state new \
+            socket cgroupv2 level 1 \"vpnrecovery.slice\" add @recovery{family} {{ {key} }} \
+            comment \"guard-syn{family}\""
+        )
+        .unwrap();
+        writeln!(batch, "add rule inet vpn_guard output oifname \"{TUNNEL}\" meta skuid 0 {ip} daddr {peer} \
+            tcp sport 22 tcp flags == syn,ack ct direction reply ct state established \
+            {ip} saddr . tcp dport . ct id @recovery{family} accept comment \"guard-synack{family}\"").unwrap();
+    }
+}
+
+/// Replacing the table removes both leases and listener observations.
 pub fn base(links: Option<&Links>) -> Result<String, &'static str> {
     let mut batch = CLOSED.to_owned();
     if let Some(links) = links {
         if !links.valid() {
             return Err("invalid links");
         }
+        let mut dispatched = false;
         for (i, row) in rules(links).into_iter().enumerate() {
+            let chain = if row.who == Principal::Transport {
+                // Only these rows have an identical, unleased entry guard.
+                if row.link != Link::Physical
+                    || row.leased
+                    || !matches!(row.target, Target::Exact(_))
+                {
+                    return Err("invalid transport rule");
+                }
+                if !dispatched {
+                    batch.push_str("add chain inet vpn_guard transport\n");
+                    writeln!(batch, "add rule inet vpn_guard output {} jump transport comment \"guard-transport\"", identity(row)).unwrap();
+                    dispatched = true;
+                }
+                String::from("transport")
+            } else {
+                format!("output {}", identity(row))
+            };
             writeln!(
                 batch,
-                "add rule inet vpn_guard output {} accept comment \"guard-{i}\"",
-                predicate(row)
+                "add rule inet vpn_guard {chain} {} accept comment \"guard-{i}\"",
+                service(row)
             )
             .unwrap();
         }
+        handshakes(&mut batch, links);
     }
     Ok(batch)
 }
