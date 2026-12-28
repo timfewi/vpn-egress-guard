@@ -15,6 +15,7 @@ private `REPORT` **outside** the checkout. Verify their custody first.
 ```sh
 python3 -IB qualification/evidence.py --self-test
 python3 -IB qualification/adapter_test.py
+python3 -IB qualification/recovery_test.py
 git rev-parse HEAD 'HEAD^{tree}'
 sha256sum Cargo.lock Cargo.Bazel.lock MODULE.bazel.lock flake.lock
 python3 -IB nix/bundle.py compare "$A" "$B"
@@ -40,12 +41,13 @@ links. It also checks dates, inventories, cross-record agreement and timing
 relations that JSON Schema alone does not enforce. Invalid or missing input
 returns 1 with a fixed message and no values. Zero means **consistent only**.
 The self-test uses an internal synthetic context, covers an intact shape and
-removes and corrupts every required field. It emits no usable attestation.
+removes and corrupts each of 1590 required fields. It emits no usable attestation.
 
 The separate [adapter suite](../qualification/README.md#offline-assertions-and-private-replay)
 exercises the lab's own readback, identity, clock and paired-capture checks
-without launching a guest or invoking network tools. It is not part of the
-24 Rust suites or their 131 passes per build. A consistent sanitized replay
+without launching a guest or invoking network tools. The recovery suite also
+uses synthetic evidence to check recovery and timing assertions. Neither suite
+is part of the 24 Rust suites or their 131 passes per build. A consistent sanitized replay
 is **not** an operational report. No offline test satisfies a lab or hardware
 case. During the isolated lab keep the two original JSON observations, numeric
 listing, identity samples, event continuity and both clocks with each phase.
@@ -81,10 +83,10 @@ replacement present. Check both packet witnesses and positive controls too.
   transitive paths, executable resolution, credentials and manager state too.
   The disabled example, evaluation placeholder hashes and lab wiring are not
   an operational policy.
-* `lab` requires all 27 IDs in its `cases` map on the real [isolated kernel
+* `lab` requires all 35 IDs in its `cases` map on the real [isolated kernel
   lab](../qualification/README.md), **including** positive controls and cold
   fallback. Bind both archive hashes and hash the driver run record. The lab
-  substitute is not a provider result. `hardware` separately requires all 42
+  substitute is not a provider result. `hardware` requires separate authorization and all 50
   IDs with the pinned kernel and tools, real provider account, dual-stack
   static networkd, one host namespace and the actual browser. `host`, `network`
   and `browser` bind private inventories including hardware, clocks, interfaces,
@@ -98,6 +100,38 @@ replacement present. Check both packet witnesses and positive controls too.
   family's path remains as intended. A failed echo, a missing capture or an
   empty pcap alone is never evidence. Add instrumentation or repeat the run if
   the driver log does not suffice. No public recordings.
+* In addition to `recovery_ssh`, require eight separate cases in **each**
+  environment. Independently review both families for every case. Authenticate
+  the actual listening socket, UID zero, process and level-one slice, not just
+  unit configuration. Retain connection identities and packet sequences.
+  * `recovery_fresh`: new approved SSH handshake and command while closed,
+    without multiplexing. `recovery_preexisting`: prove command continuity
+    on the same approved connection across closure.
+  * `recovery_wrong_peer` and `recovery_wrong_listener_slice`: separately
+    precheck working paths, then prove denial while closed with just that
+    factor changed. Show SYN arrival, no matching witness and no reply.
+  * `recovery_expiry`: observe the matching tuple appear and disappear under
+    the two-second timeout without reset. Waiting alone is insufficient.
+    `recovery_restored`: restore the verified listener in `vpnrecovery.slice`
+    and repeat fresh approved SSH while still closed.
+  * `recovery_application_closed`: prove no application grant or new or
+    established application traffic during recovery. `recovery_rollback`:
+    repeat fresh SSH and application denial after cold fallback to the
+    approved previous artifact. Require an independent console throughout.
+* Both environments require `endpoint_timings` keyed by exact transport counts
+  `1`, `2` and `64`. Each `trace` hashes a distinct original dated trace, never
+  reused across sizes, environments, cases or grant timelines. Check the
+  candidate bytes, actual service slices, pinned tools, endpoint inputs,
+  complete listings and successful validation against each trace. Report
+  positive integer nanoseconds from one monotonic run per size, including
+  intervening overhead. Keep all repetitions and reject any overrun.
+  * `mutation_ns`, `json_before_ns`, `text_ns` and `json_after_ns` each measure
+    a complete sequential helper call under 150 ms. Both JSON reads follow
+    mutation and surround the numeric text read.
+  * `bracket_ns` spans all three reads under 450 ms. `through_read_ns` spans
+    mutation through the last read under 600 ms. Neither interval can be
+    shorter than the sum of its parts. `total_ns` must be longer still,
+    including final validation, and under 2000 ms. Never round down.
 * `timings` binds 13 distinct traces. Use elapsed whole milliseconds in one
   subject boot. `lab_expiry` starts at the lab experiment origin only. All
   others start at the **oldest** real observation for the affected grant.

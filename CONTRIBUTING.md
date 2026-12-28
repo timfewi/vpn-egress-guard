@@ -29,6 +29,8 @@ buildifier BUILD.bazel MODULE.bazel build/*.bazel build/*.bzl
 cargo test --locked --test lease
 bazel test --lockfile_mode=error --nocache_test_results //:lease_test
 python3 -IB qualification/evidence.py --self-test
+python3 -IB qualification/adapter_test.py
+python3 -IB qualification/recovery_test.py
 nix eval --no-update-lock-file --raw .#qualification.x86_64-linux.drvPath
 ci/check.sh
 git diff --check

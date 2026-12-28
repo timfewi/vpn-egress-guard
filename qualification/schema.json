@@ -200,6 +200,32 @@
         "observations": {"$ref": "#/$defs/digest"}
       }
     },
+    "call_ns": {"type": "integer", "minimum": 1, "maximum": 149999999},
+    "measurement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mutation_ns", "json_before_ns", "text_ns", "json_after_ns", "bracket_ns", "through_read_ns", "total_ns", "trace"],
+      "properties": {
+        "mutation_ns": {"$ref": "#/$defs/call_ns"},
+        "json_before_ns": {"$ref": "#/$defs/call_ns"},
+        "text_ns": {"$ref": "#/$defs/call_ns"},
+        "json_after_ns": {"$ref": "#/$defs/call_ns"},
+        "bracket_ns": {"type": "integer", "minimum": 1, "maximum": 449999999},
+        "through_read_ns": {"type": "integer", "minimum": 1, "maximum": 599999999},
+        "total_ns": {"type": "integer", "minimum": 1, "maximum": 1999999999},
+        "trace": {"$ref": "#/$defs/digest"}
+      }
+    },
+    "endpoint_timings": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["1", "2", "64"],
+      "properties": {
+        "1": {"$ref": "#/$defs/measurement"},
+        "2": {"$ref": "#/$defs/measurement"},
+        "64": {"$ref": "#/$defs/measurement"}
+      }
+    },
     "timeline": {
       "type": "object",
       "additionalProperties": false,
@@ -286,16 +312,17 @@
         "lab": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["topology", "driver", "candidate", "previous", "cases"],
+          "required": ["topology", "driver", "candidate", "previous", "endpoint_timings", "cases"],
           "properties": {
             "topology": {"const": "isolated-vde"},
             "driver": {"$ref": "#/$defs/digest"},
             "candidate": {"$ref": "#/$defs/digest"},
             "previous": {"$ref": "#/$defs/digest"},
+            "endpoint_timings": {"$ref": "#/$defs/endpoint_timings"},
             "cases": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["boot", "missing_profile", "invalid_credential", "units", "dns", "transport", "verifier", "recovery_ssh", "neighbour_discovery", "local_service", "lan", "peers", "forwarding", "new_flows", "established_flows", "route_replacement", "interface_recreation", "controller_death", "worker_death", "event_loss", "failed_close", "late_write", "reboot", "clock_bound", "sleep_inhibition", "failed_upgrade", "fallback"],
+              "required": ["boot", "missing_profile", "invalid_credential", "units", "dns", "transport", "verifier", "recovery_ssh", "recovery_fresh", "recovery_preexisting", "recovery_wrong_peer", "recovery_wrong_listener_slice", "recovery_expiry", "recovery_restored", "recovery_application_closed", "recovery_rollback", "neighbour_discovery", "local_service", "lan", "peers", "forwarding", "new_flows", "established_flows", "route_replacement", "interface_recreation", "controller_death", "worker_death", "event_loss", "failed_close", "late_write", "reboot", "clock_bound", "sleep_inhibition", "failed_upgrade", "fallback"],
               "properties": {
                 "boot": {"$ref": "#/$defs/case"},
                 "missing_profile": {"$ref": "#/$defs/case"},
@@ -305,6 +332,14 @@
                 "transport": {"$ref": "#/$defs/case"},
                 "verifier": {"$ref": "#/$defs/case"},
                 "recovery_ssh": {"$ref": "#/$defs/case"},
+                "recovery_fresh": {"$ref": "#/$defs/case"},
+                "recovery_preexisting": {"$ref": "#/$defs/case"},
+                "recovery_wrong_peer": {"$ref": "#/$defs/case"},
+                "recovery_wrong_listener_slice": {"$ref": "#/$defs/case"},
+                "recovery_expiry": {"$ref": "#/$defs/case"},
+                "recovery_restored": {"$ref": "#/$defs/case"},
+                "recovery_application_closed": {"$ref": "#/$defs/case"},
+                "recovery_rollback": {"$ref": "#/$defs/case"},
                 "neighbour_discovery": {"$ref": "#/$defs/case"},
                 "local_service": {"$ref": "#/$defs/case"},
                 "lan": {"$ref": "#/$defs/case"},
@@ -331,7 +366,7 @@
         "hardware": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["topology", "namespace", "provider", "kernel", "nftables", "iproute2", "systemd", "tailscale", "host", "network", "browser", "cases"],
+          "required": ["topology", "namespace", "provider", "kernel", "nftables", "iproute2", "systemd", "tailscale", "host", "network", "browser", "endpoint_timings", "cases"],
           "properties": {
             "topology": {"const": "networkd-static-dual-stack"},
             "namespace": {"const": "single-host"},
@@ -344,10 +379,11 @@
             "host": {"$ref": "#/$defs/digest"},
             "network": {"$ref": "#/$defs/digest"},
             "browser": {"$ref": "#/$defs/digest"},
+            "endpoint_timings": {"$ref": "#/$defs/endpoint_timings"},
             "cases": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["boot", "missing_profile", "invalid_credential", "units", "topology", "marking", "resolver", "browser_namespace", "real_provider", "wrong_exit", "identity_loss", "stale_probe", "dns_change", "exit_rotation", "verifier", "transport", "recovery_ssh", "neighbour_discovery", "local_service", "lan", "peers", "forwarding", "new_flows", "established_flows", "route_replacement", "interface_recreation", "controller_death", "worker_death", "event_loss", "lock_pressure", "socket_loss", "failed_close", "late_write", "expiry", "clock_bound", "sleep_inhibition", "unexpected_resume", "shutdown", "power_loss", "reboot", "failed_upgrade", "rollback"],
+              "required": ["boot", "missing_profile", "invalid_credential", "units", "topology", "marking", "resolver", "browser_namespace", "real_provider", "wrong_exit", "identity_loss", "stale_probe", "dns_change", "exit_rotation", "verifier", "transport", "recovery_ssh", "recovery_fresh", "recovery_preexisting", "recovery_wrong_peer", "recovery_wrong_listener_slice", "recovery_expiry", "recovery_restored", "recovery_application_closed", "recovery_rollback", "neighbour_discovery", "local_service", "lan", "peers", "forwarding", "new_flows", "established_flows", "route_replacement", "interface_recreation", "controller_death", "worker_death", "event_loss", "lock_pressure", "socket_loss", "failed_close", "late_write", "expiry", "clock_bound", "sleep_inhibition", "unexpected_resume", "shutdown", "power_loss", "reboot", "failed_upgrade", "rollback"],
               "properties": {
                 "boot": {"$ref": "#/$defs/case"},
                 "missing_profile": {"$ref": "#/$defs/case"},
@@ -366,6 +402,14 @@
                 "verifier": {"$ref": "#/$defs/case"},
                 "transport": {"$ref": "#/$defs/case"},
                 "recovery_ssh": {"$ref": "#/$defs/case"},
+                "recovery_fresh": {"$ref": "#/$defs/case"},
+                "recovery_preexisting": {"$ref": "#/$defs/case"},
+                "recovery_wrong_peer": {"$ref": "#/$defs/case"},
+                "recovery_wrong_listener_slice": {"$ref": "#/$defs/case"},
+                "recovery_expiry": {"$ref": "#/$defs/case"},
+                "recovery_restored": {"$ref": "#/$defs/case"},
+                "recovery_application_closed": {"$ref": "#/$defs/case"},
+                "recovery_rollback": {"$ref": "#/$defs/case"},
                 "neighbour_discovery": {"$ref": "#/$defs/case"},
                 "local_service": {"$ref": "#/$defs/case"},
                 "lan": {"$ref": "#/$defs/case"},

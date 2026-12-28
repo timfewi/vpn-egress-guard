@@ -1,7 +1,9 @@
 """Exclusive disposable kernel experiment, never controller authorization."""
 
 import json
+import os
 from pathlib import Path
+import re
 import socket
 import subprocess
 import sys
@@ -9,6 +11,7 @@ import tempfile
 import time
 
 import adapter
+import budget
 import capture
 from traffic import endpoint
 from wire import APP, LAN, routes, setup
@@ -31,6 +34,7 @@ class Experiment:
         print(mode, file=trace, flush=True)
 
     def observe(self, phase, monitor, seconds=None, oldest=None, flush=False):
+        self.nft.begin_bracket(phase == 'install' or flush)
         start = capture.clock()
         lease = None
         if phase in ('install', 'audit', 'stale'):
@@ -51,6 +55,7 @@ class Experiment:
         before = self.nft.listing(False)
         listing = self.nft.listing(True)
         after = self.nft.listing(False)
+        self.nft.finish_bracket()
         if lease:
             lease['post'] = capture.identity(index, phase == 'stale')
         record = dict(phase=phase, lease=lease, start=start, before=before, listing=listing,
@@ -66,6 +71,7 @@ class Experiment:
     def close(self):
         # Try the close even on loss of the observer, but never report an
         # unconfirmed result. Nft refuses further work if reap is uncertain.
+        self.nft.finish_bracket()
         try:
             monitor = capture.links()
         except OSError:
@@ -166,6 +172,130 @@ def changes(exp, monitor):
         exp.observe('stale', replacement)
 
 
+def inactive():
+    adapter.require(Path('/run/lab-wire').is_file())
+    for name in ('vpn-controller.socket', 'vpn-controller.service', 'vpn-controller-worker.service'):
+        state = subprocess.check_output(['systemctl', 'show', '-p', 'ActiveState', '--value', name],
+                                        text=True, timeout=2).strip()
+        adapter.require(state == 'inactive')
+
+
+def boot_id():
+    return Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+
+
+def environment():
+    # Compare running system paths, not package names from the environment.
+    tools = {name: str(Path('/run/current-system/sw/bin', name).resolve(strict=True))
+             for name in ('nft', 'sshd', 'systemctl', 'vpn-controller-guard')}
+    tools['kernel'] = os.uname().release
+    adapter.exact(tools, adapter.decode(Path('/etc/lab/tools.json').read_bytes()))
+    slices = {}
+    for name, service in [('vpntransport.slice', 'tailscaled'), ('vpnrecovery.slice', 'sshd')]:
+        cgroup = Path('/sys/fs/cgroup', name)
+        pid = int(subprocess.check_output([tools['systemctl'], 'show', '-p', 'MainPID', '--value',
+                                           service + '.service'], timeout=2))
+        adapter.integer(pid, 2, 4194304)
+        group = Path(f'/proc/{pid}/cgroup').read_text().strip()
+        adapter.require(group == f'0::/{name}/{service}.service')
+        adapter.require(str(pid) in (cgroup / (service + '.service') / 'cgroup.procs').read_text().split())
+        if service == 'sshd':
+            adapter.require(os.readlink(f'/proc/{pid}/exe') == tools['sshd'])
+        slices[name] = dict(group=group, pid=pid, inode=cgroup.stat().st_ino)
+    return dict(tools=tools, slices=slices, boot=boot_id())
+
+
+def initialize(links):
+    # Only the disposable lab. Use the installed guard's actual initialize
+    # path: its own flock, verified total drop, then verified closed table.
+    # A private mount supplies the synthetic count for this invocation only.
+    # Do not change the installed links, units or manager credential.
+    inactive()
+    with tempfile.TemporaryDirectory(dir='/run', prefix='lab-wiring-') as directory:
+        Path(directory, 'links').write_text(json.dumps(links, separators=(',', ':')))
+        subprocess.run([
+            '/run/current-system/sw/bin/systemd-run', '--quiet', '--wait', '--pipe', '--collect',
+            '--property=RuntimeMaxSec=8', '--property=NoNewPrivileges=yes',
+            '--property=CapabilityBoundingSet=CAP_NET_ADMIN',
+            '--property=TemporaryFileSystem=/run/credentials',
+            f'--property=BindReadOnlyPaths={directory}:/run/credentials/vpn-controller-guard.service',
+            '/run/current-system/sw/bin/vpn-controller-guard', 'initialize',
+        ], timeout=10, check=True)
+
+
+def measure(nft, monitor, policy, count):
+    calls = []
+    nft.begin_bracket(True)
+    start = capture.clock_ns()
+
+    def timed(name, fn, argument):
+        begin = capture.clock_ns()
+        result = fn(argument)
+        end = capture.clock_ns()
+        calls.append(dict(name=name, start=begin, end=end))
+        # Do not continue the experiment on a missed helper or aggregate
+        # deadline, even when the helper eventually returned successfully.
+        budget.span(begin, end, 150)
+        budget.span(start, end, 600)
+        if name != 'close':
+            budget.span(calls[1]['start'], end, 450)
+        return result
+
+    adapter.require(capture.quiet(monitor))
+    timed('close', nft.batch, FLUSH)
+    before = timed('before', nft.listing, False)
+    listing = timed('listing', nft.listing, True)
+    after = timed('after', nft.listing, False)
+    nft.finish_bracket()
+    record = dict(phase='closed', lease=None, start=[t // budget.MS for t in start],
+                  before=before, listing=listing, after=after, continuity=capture.quiet(monitor),
+                  end=capture.clock())
+    reading = adapter.check(record, policy)
+    adapter.require(not any(reading.observations) and capture.quiet(monitor))
+    sample = dict(count=count, calls=calls, start=start, end=capture.clock_ns(), record=record)
+    budget.timing(sample)
+    return sample
+
+
+def sizes(fixture, nonce):
+    import fcntl
+
+    inactive()
+    installed = adapter.decode(Path('/etc/vpn-egress-guard/links.json').read_bytes())
+    adapter.exact(installed, fixture['links'])
+    identity = environment()
+    samples = []
+    for count in budget.COUNTS:
+        links, policy = budget.scaled(fixture, count)
+        initialize(links)
+        inactive()
+        with open('/run/vpn-guard.writer', 'rb') as fence, capture.links() as monitor:
+            fcntl.flock(fence, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            adapter.exact(environment(), identity)
+            samples.append(measure(capture.Nft(fence), monitor, policy, count))
+            adapter.exact(environment(), identity)
+    # On error never advance to another writer or restart services. The
+    # experiment fails, and the isolated guests are stopped by the driver.
+    budget.check(samples, fixture)
+    initialize(installed)
+    adapter.exact(environment(), identity)
+    with tempfile.NamedTemporaryFile(mode='w', dir='/run', prefix='lab-cost-', delete=False) as trace:
+        json.dump(dict(nonce=nonce, samples=samples, **identity), trace)
+    print(Path(trace.name).name)
+
+
+def ssh_observation(mode, token, policy):
+    # Never synthesize a key. The only possible source is the incoming SYN.
+    with tempfile.NamedTemporaryFile(mode='w', dir='/run', prefix='lab-ssh-', delete=False) as trace:
+        exp = Experiment(json.dumps(dict(token=token, boot=boot_id())), trace, policy)
+        with capture.links() as monitor:
+            exp.observe('closed', monitor)
+            if mode == 'witness':
+                time.sleep(2.1)
+                exp.observe('closed', monitor)
+    print(Path(trace.name).name)
+
+
 def kernel(mode, exp):
     import fcntl
 
@@ -173,10 +303,7 @@ def kernel(mode, exp):
         with capture.links() as monitor:
             exp.observe(mode, monitor)
         return
-    adapter.require(Path('/run/lab-wire').is_file())
-    for name in ('vpn-controller.socket', 'vpn-controller.service', 'vpn-controller-worker.service'):
-        assert subprocess.check_output(['systemctl', 'show', '-p', 'ActiveState', '--value', name],
-                                       text=True, timeout=2).strip() == 'inactive'
+    inactive()
     with open('/run/vpn-guard.writer', 'rb') as fence, capture.links() as monitor:
         fcntl.flock(fence, fcntl.LOCK_EX | fcntl.LOCK_NB)
         exp.nft = capture.Nft(fence)
@@ -203,9 +330,18 @@ def kernel(mode, exp):
 if __name__ == '__main__':
     adapter.require(__debug__ and Path('/etc/lab/kernel.py').samefile(__file__)
                     and Path('/run/current-system').is_dir())
-    mode, = sys.argv[1:]
-    adapter.require(mode in adapter.PHASES)
-    policy = adapter.decode(Path('/etc/lab/expected.json').read_bytes())['image']['nftables']
+    mode, *args = sys.argv[1:]
+    fixture = adapter.decode(Path('/etc/lab/expected.json').read_bytes())
+    policy = fixture['image']['nftables']
+    if mode in ('witness', 'empty', 'budget'):
+        token, = args
+        adapter.require(Path('/run/lab-wire').is_file() and re.fullmatch('[a-z0-9-]{1,96}', token))
+        if mode == 'budget':
+            sizes(fixture, token)
+        else:
+            ssh_observation(mode, token, policy)
+        sys.exit(0)
+    adapter.require(not args and mode in adapter.PHASES)
     # Guest-private 0600 file, not stdout, the journal or a product input.
     with tempfile.NamedTemporaryFile(mode='w', dir='/run', prefix='lab-pair-', delete=False) as trace:
         exp = Experiment(mode, trace, policy)

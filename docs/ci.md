@@ -22,10 +22,13 @@ build sandbox alone to isolate untrusted changes.
    crate graphs, including development and target-specific entries. Exercise
    the [architecture checker](architecture.md#source-map) and its negative
    controls and run the [evidence validator](qualification.md) self-test.
-   Run `python3 -IB qualification/adapter_test.py` for the independent
+   Run `python3 -IB qualification/adapter_test.py` and
+   `python3 -IB qualification/recovery_test.py` for the independent
    [lab assertions](../qualification/README.md#offline-assertions-and-private-replay)
    with mocked helpers, synthetic paired observations and no privileges.
-   These Python tests are separate from the Rust totals.
+   Include dual-stack capture consistency, SSH listener ownership, expiry,
+   fresh versus existing sessions and the 1, 2 and 64 endpoint deadline checks.
+   These Python tests are separate from the Rust totals, not system results.
 2. Build the three programs and test driver separately. Run all Cargo targets
    and uncached `//:fast_tests`. `ci/compare.py` matches every `tests/*.rs`
    against the queried suite, counts *passing Rust cases*, and requires the

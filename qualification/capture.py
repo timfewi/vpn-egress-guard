@@ -11,9 +11,12 @@ _NFT = '/run/current-system/sw/bin/nft'
 _LIMIT = 512 * 1024
 
 
+def clock_ns() -> list[int]:
+    return [time.clock_gettime_ns(c) for c in (time.CLOCK_BOOTTIME, time.CLOCK_MONOTONIC)]
+
+
 def clock() -> list[int]:
-    return [time.clock_gettime_ns(c) // 1_000_000
-            for c in (time.CLOCK_BOOTTIME, time.CLOCK_MONOTONIC)]
+    return [tick // 1_000_000 for tick in clock_ns()]
 
 
 def _remaining(deadline):
@@ -53,12 +56,29 @@ class Nft:
     def __init__(self, fence=None):
         self.fence = fence
         self.busy = False
+        self.finish_bracket()
+
+    def begin_bracket(self, mutation):
+        start = time.monotonic()
+        self.through = start + 0.600
+        self.reads = None if mutation else start + 0.450
+
+    def finish_bracket(self):
+        self.through = self.reads = None
 
     def _run(self, args, data=None, success=True):
         if self.busy:
             raise RuntimeError('unconfirmed previous helper')
         reading = data is None
-        deadline = time.monotonic() + 0.150
+        start = time.monotonic()
+        deadline = start + 0.150
+        if self.through is not None:
+            deadline = min(deadline, self.through)
+            if reading:
+                if self.reads is None:
+                    self.reads = start + 0.450
+                deadline = min(deadline, self.reads)
+        _remaining(deadline)
         # Never let the parent's exit release the lock on a pending writer.
         proc = subprocess.Popen([_NFT, *args], bufsize=0,
                                 pass_fds=(self.fence.fileno(),) if self.fence else (),
@@ -71,10 +91,12 @@ class Nft:
                 output = _pipe(stream, data, deadline)
             code = proc.wait(timeout=_remaining(deadline))
         except BaseException:
+            reap = time.monotonic()
             try:
                 proc.kill()
             finally:
-                proc.wait(timeout=0.150)
+                proc.wait(timeout=max(0, 0.150 - (time.monotonic() - reap)))
+                _remaining(reap + 0.150)
                 self.busy = False
             raise
         self.busy = False

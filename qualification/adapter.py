@@ -74,6 +74,7 @@ def witnesses(family, entries):
         require(type(key) is list and len(key) == 3)
         seen.add(witness(family, *key, item['expires']))
     require(len(seen) == len(entries))
+    return seen
 
 
 def image(text, policy, boot):
@@ -90,6 +91,7 @@ def image(text, policy, boot):
     require(type(release) is str and release.isprintable() and 0 < len(release) <= 80)
     expected[0]['metainfo']['release_name'] = release
     handles = set()
+    observed = set()
     for actual, wanted in zip(rows[1:], expected[1:], strict=True):
         kind, = wanted
         handle = integer(actual[kind]['handle'], 1, 2**64 - 1)
@@ -103,9 +105,9 @@ def image(text, policy, boot):
                 exact(wanted[kind].pop('elem'), [])
                 entries = elements
             else:
-                witnesses({'recovery4': 4, 'recovery6': 6}[name], elements)
+                observed.update(witnesses({'recovery4': 4, 'recovery6': 6}[name], elements))
     exact(rows, expected)
-    return rows, entries
+    return rows, entries, observed
 
 
 def operand(value):
@@ -153,7 +155,7 @@ def expression(expr):
 def witness_listing(lines, expected, family):
     start = len(expected)
     if not lines[start].startswith('elements = { '):
-        return
+        return set()
     end = start
     while lines[end].endswith(','):
         end += 1
@@ -170,6 +172,7 @@ def witness_listing(lines, expected, family):
         seen.add(witness(family, match[1], int(match[2]), int(match[3]), int(match[4])))
     require(len(seen) == len(entries))
     expected.extend(block)
+    return seen
 
 
 def listing(text, rows, timer):
@@ -184,6 +187,7 @@ def listing(text, rows, timer):
         timer.corroborate(element)
         expected.append(element)
     expected.append('}')
+    observed = set()
     for family in (4, 6):
         name = f'recovery{family}'
         if name in handles:
@@ -191,7 +195,7 @@ def listing(text, rows, timer):
             expected.extend([f'set {name} {{ # handle {handles[name]}',
                              f'typeof {protocol} daddr . tcp sport . ct id',
                              'size 128', 'flags dynamic,timeout', 'timeout 2s'])
-            witness_listing(lines, expected, family)
+            observed.update(witness_listing(lines, expected, family))
             expected.append('}')
     for item in rows:
         if 'chain' not in item:
@@ -207,6 +211,7 @@ def listing(text, rows, timer):
                 expected.append(f"{body} comment {json.dumps(rule['comment'])} # handle {rule['handle']}")
         expected.append('}')
     require(lines == expected + ['}'])
+    return observed
 
 
 def elapsed(first, last):
@@ -300,6 +305,7 @@ class Reading:
     base: list
     end: list
     timer: Timer | None
+    observations: tuple
 
 
 def check(record, policy, previous=None):
@@ -312,8 +318,8 @@ def check(record, policy, previous=None):
         duration = elapsed(record['start'], record['end'])
         require(duration < 2000)
         phase = record['phase']
-        base, before = image(record['before'], policy, phase == 'boot')
-        second, after = image(record['after'], policy, phase == 'boot')
+        base, before, first = image(record['before'], policy, phase == 'boot')
+        second, after, last = image(record['after'], policy, phase == 'boot')
         exact(base, second)
         if previous:
             elapsed(previous.end, record['start'])
@@ -324,8 +330,10 @@ def check(record, policy, previous=None):
         else:
             require(phase in ('install', 'audit', 'stale'))
             timer = active(record, before, after, duration, previous.timer if previous else None)
-        listing(record['listing'], base, timer)
-        return Reading(base, record['end'], timer)
+        middle = listing(record['listing'], base, timer)
+        # Only the dedicated, isolated SSH trial needs the actual keys.
+        # Ordinary audits permit independent churn across the three views.
+        return Reading(base, record['end'], timer, (first, middle, last))
     except (TypeError, KeyError, IndexError, RecursionError) as error:
         raise ValueError('malformed lab evidence') from error
 

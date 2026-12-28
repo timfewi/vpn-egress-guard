@@ -125,6 +125,37 @@ class CaptureCommandTests(unittest.TestCase):
             self.nft.batch('x', success=False)
         self.assertEqual(self.proc.method_calls[-2:], [call.kill(), call.wait(timeout=0.150)])
 
+    def test_slow_kill_and_late_reap_fence(self):
+        self.poll.poll.return_value = []
+        self.proc.kill.side_effect = lambda: setattr(self.time.monotonic, 'return_value', 1.100)
+        self.proc.wait.side_effect = lambda **_: setattr(self.time.monotonic, 'return_value', 1.150)
+        with self.assertRaises(TimeoutError):
+            self.nft.batch('x')
+        self.assertAlmostEqual(self.proc.wait.call_args.kwargs['timeout'], 0.050)
+        self.assertTrue(self.nft.busy)
+        with self.assertRaises(RuntimeError):
+            self.nft.batch('cleanup')
+        self.launch.assert_called_once()
+
+    def test_expired_brackets_prevent_spawn(self):
+        for mutation, horizon in ((False, 1.450), (True, 1.600)):
+            self.time.monotonic.return_value = 1.0
+            self.nft.begin_bracket(mutation)
+            self.time.monotonic.return_value = horizon
+            with self.assertRaises(TimeoutError):
+                self.nft.listing(False)
+        self.launch.assert_not_called()
+
+    def test_bracket_shortens_last_helper(self):
+        self.nft.begin_bracket(True)
+        self.io.read.return_value = b''
+        self.proc.wait.return_value = 0
+        self.time.monotonic.return_value = 1.12
+        self.nft.listing(False)
+        self.time.monotonic.return_value = 1.55
+        self.nft.listing(True)
+        self.assertAlmostEqual(self.proc.wait.call_args.kwargs['timeout'], 0.020)
+
 
 _FIXTURES = HERE.parent / 'tests/fixtures'
 POLICY = json.loads((_FIXTURES / 'native.json').read_text())['image']['nftables']
@@ -193,6 +224,8 @@ class PairTests(unittest.TestCase):
             text_elements(record, separator.join(f'fd00::2 . 65535 . {i} expires {i % 3}s'
                                                  for i in range(128)))
             reading = adapter.check(record, POLICY)
+            self.assertEqual(list(map(len, reading.observations)), [1, 128, 128])
+            self.assertTrue(reading.observations[1].isdisjoint(reading.observations[2]))
             adapter.check(pair('audit'), POLICY, reading)
             record['after'] = record['after'].replace('"expires": 6', '"expires": 0')
             self.reject(record)

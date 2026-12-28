@@ -11,11 +11,20 @@ nix eval --no-update-lock-file --json .#lib.x86_64-linux.labPolicy
 
 ## Offline assertions and private replay
 
-From the repository root, use `python3 -IB qualification/adapter_test.py`.
+From the repository root:
+
+```sh
+python3 -IB qualification/adapter_test.py
+python3 -IB qualification/recovery_test.py
+```
+
 Public CI runs these portable tests separately from the Rust inventory. They
-exercise the guest's observation code with mocks and temporary in-memory
-records. No packets, privileges, real interface lookups, nft commands or VM.
-The Python checker does not run the product, its renderer or its simulator.
+exercise the guest's observation code with mocks, in-memory listings, synthetic
+packet headers and injected clocks. They reject missing listener proof, reused
+connections, altered captures, incomplete controls and late helpers. No traffic,
+privileges, real interface lookups, nft commands or VM. The Python checker does
+not run the product, its renderer or its simulator. These tests check the
+assertions, not the availability of SSH or the cost on a particular kernel.
 
 Only in the disconnected lab described below, the driver collects the following:
 
@@ -27,8 +36,10 @@ Only in the disconnected lab described below, the driver collects the following:
   then `nft -a -n list table inet vpn_guard`, then repeat the JSON read. Match
   ordered predicates, numeric conntrack values, IPv4 deny coverage, labels,
   handles and exact level-one slice on the corresponding text rule. The
-  older single JSON example cannot demonstrate that missing level.
-* For the timed experiments only, acquire the writer lock with the socket,
+  older single JSON example cannot demonstrate that missing level. Validate
+  both recovery sets in **each** view. Keys can arrive and expire between
+  listings. Only the single-flow trials below demand specific key contents.
+* For the timed application lease experiments only, acquire the writer lock with the socket,
   worker and controller inactive. The helper inherits the lock. Install an
   **integer** key, require the string `tailscale0` in both JSON images and
   text, and require matching forward and reverse index lookups bracketing
@@ -143,11 +154,11 @@ Only the test module overrides the producer. No product test switch exists.
 
 | Driver phase | Required observations |
 | --- | --- |
-| Positive controls | Separate unguarded `control` on the same wires first. `wire.py` and `traffic.py` require IPv4/IPv6 TCP/UDP echoes including forwarded paths. Both sides record per-probe source ports. Shut this guest down before starting `dut`. |
+| Positive controls | Separate unguarded `control` on the same wires first. `wire.py` and `traffic.py` require IPv4/IPv6 TCP/UDP echoes including forwarded paths. Both sides record per-probe source ports. Prove SSH works even for the intended negatives. Shut this guest down before starting `dut`. |
 | Closed boot | Peer capture starts before subject boot. Require base before guard before producers, matching staged binaries, worker-only CAP_NET_ADMIN at runtime, credentials, UIDs, private fence, socket role separation, locked status, failed verify, no element. Check IPv6 solicitation and response, hop limit, loopback versus remote reply and sleep inhibition. |
-| Rules | Paired packet observations for physical and mesh paths, DNS, alternative DNS, verifier and transport privileges, LAN, peers and forwarding. Require source-matched SSH using ephemeral guest keys over both families, established session across lock, new session and denied alternate peer. No Direct. |
+| Rules | Paired packet observations for physical and mesh paths, DNS, alternative DNS, verifier and transport privileges, LAN, peers and forwarding. Require established and fresh SSH in both families, expiry, denied alternate peer and denied wrong listener slice. No Direct. |
 | Faults | Stop worker for an unacknowledged close, check stale export becomes unknown. Kill each peer, require closure and fresh session. `loss.py` requires an increased kernel drop count on the stopped writer's actual routing socket, then its retirement. |
-| Kernel only | Stop socket, controller and worker. `kernel.py` holds the same exclusive flock, checks a closed baseline, installs a timed element **only here**, then flushes only that element and compares the full baseline on exit. Test new and established flows, intentionally failed atomic close, delayed submission, expiry while probing past 10 seconds, route replacement and link recreation with a different index. Never return an authorization receipt to the service. |
+| Kernel only | Stop socket, controller and worker. Measure three closed policy sizes and restore the original. `kernel.py` holds the same exclusive flock for separate lease experiments, checks a closed baseline, installs a timed lease **only here**, then flushes only that set and compares the full baseline on exit. Test new and established flows, intentionally failed atomic close, delayed submission, expiry while probing past 10 seconds, route replacement and link recreation with a different index. Never return an authorization receipt to the service. |
 | Cold recovery | Restart without profile, require closed SSH and no grant. Boot with bad credential, require unconditional drop and absent producers. Shut down the failed image and boot `fallback` with its distinct previous pair, exact executables and fresh lock. Recheck recovery. |
 
 Retain the private driver log, derivation and generation identities, rendered
@@ -162,11 +173,90 @@ drift and rounds up another millisecond. Reject clock steps, missing controls,
 ambiguous units or any traffic after the ceiling. Review full traces, including
 peer packets, not only summaries. Do not subtract timestamps across hosts.
 
-Use the fresh paired `locked-ssh`, `missing-ssh` and `fallback-ssh` captures
-for the three separate recovery attempts. In each family require the allowed
-reply, the attempted alternate source and **no** reply to that source on both
-ends. These guests reuse addresses. An earlier boot's replies cannot establish
-recovery on the next boot.
+## Closed SSH trials
+
+`scenarios.py` requires four distinct boots in order: unguarded `control`,
+`locked-ssh`, `missing-ssh` and `fallback-ssh`. Repeat each trial for IPv4
+and IPv6. First show that the approved peer, the alternate peer and the
+approved peer with a wrong-slice listener can all run commands on `control`.
+For the slice change only, stop sshd, apply a temporary service drop-in under
+`/run` for `system.slice`, reload the manager and start the same daemon. Restore
+the original slice and repeat fresh SSH. Do not edit the firewall for a control.
+
+* Before and after each attempt, `listener.py` binds the running manager unit,
+  main PID, process start, pinned executable and four zero UIDs to the unified
+  cgroup `0::/vpnrecovery.slice/sshd.service` (or `0::/system.slice/sshd.service`
+  for the negative). Require one wildcard port-22 listener per family, UID zero,
+  distinct listening inodes and matching socket descriptors in that process.
+* On protected boots, establish a private SSH master, run a command and let
+  the observation expire. Lock again and confirm closure, or verify the
+  controller remains failed or inactive without a profile. Require a second
+  command over the same master PID and client port with data in both directions
+  and **no new handshake**. While it is open, check TCP and UDP application
+  denial on both sides against the positive controls. Then close the master.
+* Fresh trials use an explicit source, ephemeral guest keys, a pinned host
+  key, `-F /dev/null`, `-S none`, `ControlMaster=no`, `ControlPersist=no` and no
+  agent. Match UID zero, a unique run and trial challenge and the full
+  `SSH_CONNECTION` tuple to the packets. Require fresh approved access, then
+  denial separately for the alternate peer and wrong listener slice, then
+  fresh approved access after restoration. Denial requires SSH status 255,
+  no command response and a SYN with **no** reply at both capture points.
+* For each protected command, `kernel.py` retains a private `/run/lab-ssh-*`
+  baseline and follow-up with the challenge, boot ID and complete closed
+  observations. Start empty. Finish the first post-command reading within
+  two seconds of the pre-command subject clock. For each new allowed flow
+  require exactly the same local address, client port and conntrack ID in
+  all three views. Wait 2.1 seconds and check again (start at least two but
+  less than four seconds after the first reading). Require natural absence
+  with unchanged handles, not a reset. Established and denied attempts must
+  show no keys. The application lease must always be empty.
+
+Use separate, zero-drop `tcp port 22` captures on both `tailscale0` links for
+each attempt. `packets.py` accepts only bounded classic little-endian Ethernet
+pcaps (microseconds, snap length 160, at most 512 KiB per capture). Match the
+bare SYN, SYN-ACK and completing ACK by sequence and tuple before counting
+bidirectional data. Reject ambiguous flows, reused evidence or missing sides.
+The peer stays up, but subject timestamps restart per boot. Retain the raw
+pcaps and logs with `*-recovery.json` in the private driver output. The lab
+disables ECN and TCP Fast Open on the peer. IP options, fragments and extension
+headers are outside this capture format. See the [security limits](../docs/threat-model.md)
+before interpreting a successful trial. Closed applications do not guarantee
+recovery availability. Keep the independent console.
+
+## Closed policy costs
+
+With socket, worker and controller inactive, `kernel.py` checks the installed
+lab links and invokes the installed guard's `initialize` for **1, 2 and 64**
+transport addresses. Use the public IPv4 address, the original pair, then
+IPv4 plus 63 distinct wide IPv6 literals. Only this disposable experiment
+provides a transient read-only links credential in a private mount. Do not
+change the installed files or units. This exercises the guard's own writer
+lock, total-drop barrier and closed installation, not operational approval
+of a new configuration.
+
+After each initialization, take the same exclusive lock independently and
+pass it to the helpers. Verify the pinned kernel release and executable paths,
+the actual `vpntransport.slice` and `vpnrecovery.slice` identities and service
+membership around the measurement. Flush only the already empty lease set,
+then read JSON, text and JSON sequentially. Check the full closed policy for
+that size and require a quiet link monitor. Retain `/run/lab-cost-*` privately
+with the boot ID, run nonce, tool and slice identities, raw observations and
+paired nanosecond boot and awake clocks inside the driver's subject interval.
+
+| Measured interval | Exclusive limit on each clock |
+| --- | ---: |
+| Each complete helper call, including spawn, I/O and wait | 150 ms |
+| First read start to final read completion, including gaps | 450 ms |
+| Start before mutation to final read completion | 600 ms |
+| Full sample including independent validation | 2000 ms |
+
+Require positive durations, ordered calls and all sizes. A separate 150 ms
+reap allowance after failure never rescues a late result. Stop on any failure.
+On success reinstall the original links through the guard and verify the full
+closed baseline before continuing. These samples measure an independent
+serialized bracket, not all guard startup work, a live provider lease or a
+worst-case guarantee under load. Keep the original traces for the separate
+[lab and hardware evidence review](../docs/qualification.md).
 
 ## Still required separately
 
