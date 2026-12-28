@@ -1,34 +1,54 @@
 # VPN Egress Guard
 
 [![Public checks](https://github.com/timfewi/vpn-egress-guard/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/timfewi/vpn-egress-guard/actions/workflows/ci.yml)
-[Offline demo](#try-it-offline) · [Architecture](docs/architecture.md) · [Threat model](docs/threat-model.md) · [Contributing](CONTRIBUTING.md) · [PolyForm Noncommercial 1.0.0](#license)
+[Start here](#try-it-offline) · [Use an agent](#work-with-a-coding-agent) · [Architecture](docs/architecture.md) · [Threat model](docs/threat-model.md) · [Contributing](CONTRIBUTING.md) · [PolyForm Noncommercial 1.0.0](#license)
 
-VPN Egress Guard is a Rust controller for Linux that checks whether traffic
-leaves through the selected Mullvad exit node on Tailscale. It compares the
-exit identity, routes, public IPv4 and IPv6 addresses, and DNS observations.
-A separate worker grants outbound access through nftables for a limited time.
+How can you tell whether your traffic is leaving through the Mullvad exit
+you selected in Tailscale? VPN Egress Guard checks the exit identity, routes,
+public IPv4 and IPv6 addresses, and DNS. It uses nftables to limit outbound
+access to short periods while those checks agree.
+
+> [!TIP]
+> **Try it without touching your network.**
+> Explore VPN exit verification, DNS checks and firewall policies with the built-in offline simulator. No VPN subscription, root access or firewall changes required.
 
 ## Try it offline
 
-Use a non-root account on x86_64 Linux with Git and Nix (`flakes` and
-`nix-command` enabled). The first build downloads dependencies and may compile
-Bazel from source. The simulation needs no VPN account, running daemon or
-firewall changes.
+In this walkthrough you'll inspect a simulated firewall, read an exit
+verification result and see two ways the same exit can lose its `ready`
+verdict. All observations come from example files.
+
+### 1. Open the development shell
+
+Use a non-root account on x86_64 Linux with Git and Nix. Enable the
+`flakes` and `nix-command` features in Nix. The first build needs internet
+access to download dependencies and may take a while to compile Bazel.
 
 ```sh
 git clone https://github.com/timfewi/vpn-egress-guard.git
 cd vpn-egress-guard
 nix develop --no-update-lock-file
+```
+
+The shell includes Rust, Bazel and `just`. Run the remaining commands from
+the repository root in this shell. If you already cloned the project, start
+with the `nix develop` command.
+
+### 2. Check the closed firewall policy
+
+```sh
 just demo
 ```
 
-The simulator prints **`true`** when the [synthetic ruleset](tests/fixtures/closed.json)
-matches the closed policy. It never inspects your machine's firewall.
+Look for **`true`** on the last line. The simulator compared a
+[synthetic nftables snapshot](tests/fixtures/closed.json) with the rules
+expected when ordinary application traffic is blocked. Your own firewall
+was never queried or changed.
 
-### See why one millisecond matters
+### 3. Read a successful exit check
 
-Stay in the same shell. Build the CLI, validate the example profile and ask
-the CLI to explain the [sample evidence](examples/evidence.json).
+Build the command-line tool, validate the [example profile](examples/profile.example.toml)
+and examine the [sample observations](examples/evidence.json).
 
 ```sh
 just build
@@ -36,24 +56,54 @@ target/debug/vpnctl profile validate --offline examples/profile.example.toml
 target/debug/vpnctl explain --offline examples/evidence.json
 ```
 
-The first command after the build prints `valid`. The second prints `ready`.
-Now change only the age of the observations in a temporary copy.
+You should see `valid` for the profile and `ready` for the observations.
+Open the JSON file and look at `dns` and `age_ms`. The DNS check passed,
+and the observations are 9,999 milliseconds old.
+
+### 4. Change one observation at a time
+
+What happens if the IP addresses still match but DNS verification fails?
+Try it in a temporary copy. Then start again from the original sample and
+age the observations by one millisecond.
 
 ```sh
-expired=$(mktemp)
-sed 's/9999/10000/' examples/evidence.json > "$expired"
-target/debug/vpnctl explain --offline "$expired"
-rm -- "$expired"
+sample=$(mktemp)
+sed 's/"dns": true/"dns": false/' examples/evidence.json > "$sample"
+target/debug/vpnctl explain --offline "$sample"
+
+sed 's/9999/10000/' examples/evidence.json > "$sample"
+target/debug/vpnctl explain --offline "$sample"
+rm -- "$sample"
 ```
 
-| Evidence age | Verdict | What changed |
-| --- | --- | --- |
-| 9,999 ms | `ready` | All checks agree and the evidence is still fresh. |
-| 10,000 ms | `locked` | The same observations have reached the expiry limit. |
+| DNS check | Age | Verdict | Why |
+| --- | ---: | --- | --- |
+| Passed | 9,999 ms | `ready` | All checks agree and the observations are fresh. |
+| Failed | 9,999 ms | `locked` | Matching addresses alone are insufficient. |
+| Passed | 10,000 ms | `locked` | The observations have expired. |
 
-Both verdicts exit successfully. **An offline verdict cannot authorize
-traffic.** Even at 9,999 ms, a live worker may have too little time left to
-apply and verify a grant safely.
+Both `ready` and `locked` are successful explanations. Read the verdict
+even when the command exits with code zero. **An offline verdict cannot
+authorize traffic.** Even at 9,999 ms a live worker may have too little
+time left to apply and verify a grant safely.
+
+Run `exit` to leave the shell when you're done.
+
+## Work with a coding agent
+
+Open the cloned repository in your coding agent. If it supports project
+skills, invoke `$vpn-egress-guard`. Otherwise, ask it to read the
+[skill instructions](.agents/skills/vpn-egress-guard/SKILL.md) directly.
+Give it access to the target project if you want it to edit another app.
+
+Start with one of these prompts.
+
+- **Learn the checks** — “Use $vpn-egress-guard to run the offline walkthrough and explain why both changed samples return locked.”
+- **Add a status indicator** — “Use $vpn-egress-guard to add a read-only VPN status indicator to my app. Test ready, locked and unknown with synthetic data.”
+- **Prepare a NixOS integration** — “Use $vpn-egress-guard to import the module in my NixOS configuration, keep it disabled and evaluate the result without switching.”
+
+The skill keeps the walkthrough offline and separates development from
+host activation. No live credentials are needed.
 
 ## How access is controlled
 
@@ -76,7 +126,7 @@ and [network writer](docs/worker.md) for the enforcement details.
 
 ## Live operation and privacy
 
-The only live profile targets [Tailscale's paid Mullvad add-on](https://tailscale.com/docs/features/exit-nodes/mullvad-exit-nodes).
+The guard is experimental and disabled by default. The only live profile targets [Tailscale's paid Mullvad add-on](https://tailscale.com/docs/features/exit-nodes/mullvad-exit-nodes).
 VPN access is purchased separately. Provider approval and host qualification
 are still pending.
 
