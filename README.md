@@ -1,106 +1,128 @@
-# vpn-egress-guard
-A Linux VPN egress controller for verifying exit paths and enforcing outbound network policy with nftables.
+# VPN Egress Guard
 
-**Source available under the [PolyForm Noncommercial License 1.0.0](LICENSE).**
-The project permits noncommercial use and modification. Commercial use
-requires separate permission, subject to the permitted purposes in the
-license. See [License](#license) for redistribution terms.
+[![Public checks](https://github.com/timfewi/vpn-egress-guard/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/timfewi/vpn-egress-guard/actions/workflows/ci.yml)
+[Offline demo](#try-it-offline) · [Architecture](docs/architecture.md) · [Threat model](docs/threat-model.md) · [Contributing](CONTRIBUTING.md) · [PolyForm Noncommercial 1.0.0](#license)
 
-**Experimental, disabled by default, not qualified for deployment.** Tailscale
-operates the tunnel. This controller selects an eligible Mullvad exit and
-checks its identity, routes, public IPv4 and IPv6 addresses and DNS attribution.
-A separate worker owns short nftables grants. It is not a VPN implementation,
-an anonymity guarantee or a general firewall.
+VPN Egress Guard is a Rust controller for Linux that checks whether traffic
+leaves through the selected Mullvad exit node on Tailscale. It compares the
+exit identity, routes, public IPv4 and IPv6 addresses, and DNS observations.
+A separate worker grants outbound access through nftables for a limited time.
 
-## Before using a live connection
+> [!WARNING]
+> **Experimental and disabled by default.** No host has passed deployment
+> qualification. Use the offline examples below. Enabling the guard on a
+> machine you depend on could cut off remote access.
 
-The offline examples need no subscription. The only supported live profile
-requires [Tailscale's paid Mullvad add-on](https://tailscale.com/docs/features/exit-nodes/mullvad-exit-nodes).
-The guard includes no VPN access. Personal, noncommercial use with a VPN
-you pay for is an intended use. A subscription does not give the provider
-permission to integrate the guard into a commercial product.
+## Try it offline
 
-Verification contacts Mullvad and ipify even while ordinary applications
-are blocked. At the three-second target, full checks would generate about
-220 HTTPS requests per minute, plus DNS lookups. The addresses, timing and
-random challenge names can be correlated. Read the [privacy details](docs/privacy.md)
-before considering a live setup. Provider approval and host qualification
-remain outstanding.
-
-## Five-minute tour after toolchain preparation
-
-Start in a fresh clone on x86_64 Linux with Git and Nix (flakes and nix-command
-enabled). Use a non-root account. The first run downloads pinned public inputs
-and compiles Bazel from source, which can take much longer than the tour.
-No VPN account, system changes or service startup are needed.
+Use a non-root account on x86_64 Linux with Git and Nix (`flakes` and
+`nix-command` enabled). The first build downloads dependencies and may compile
+Bazel from source. The simulation needs no VPN account, running daemon or
+firewall changes.
 
 ```sh
+git clone https://github.com/timfewi/vpn-egress-guard.git
+cd vpn-egress-guard
 nix develop --no-update-lock-file
-bazel build --lockfile_mode=error //:vpnctl //:vpn-controllerd //:vpn-controller-guard //:guard-sim
-cargo build --locked --bins --example guard-sim
-bazel test --lockfile_mode=error --nocache_test_results //:fast_tests
-cargo test --locked --all-targets
-bazel-bin/vpnctl profile validate --offline examples/profile.example.toml
-bazel-bin/vpnctl explain --offline examples/evidence.json
-bazel-bin/guard-sim < tests/fixtures/closed.json
+just demo
+```
+
+The simulator prints **`true`** when the [synthetic ruleset](tests/fixtures/closed.json)
+matches the closed policy. It never inspects your machine's firewall.
+
+### See why one millisecond matters
+
+Stay in the same shell. Build the CLI, validate the example profile and ask
+the CLI to explain the [sample evidence](examples/evidence.json).
+
+```sh
+just build
+target/debug/vpnctl profile validate --offline examples/profile.example.toml
+target/debug/vpnctl explain --offline examples/evidence.json
+```
+
+The first command after the build prints `valid`. The second prints `ready`.
+Now change only the age of the observations in a temporary copy.
+
+```sh
 expired=$(mktemp)
 sed 's/9999/10000/' examples/evidence.json > "$expired"
-bazel-bin/vpnctl explain --offline "$expired"
+target/debug/vpnctl explain --offline "$expired"
 rm -- "$expired"
 ```
 
-Expect **valid**, **ready**, **true**, then **locked**, one per line. `true`
-means the fixture matches the closed policy. The synthetic observations
-agree at 9,999 ms. At 10,000 ms they have expired. Both evidence verdicts
-exit successfully. Malformed input fails without echoing its contents.
-An offline result **cannot authorize traffic**. Even fresh evidence may have
-no time left for a safe write. Run `ci/check.sh` in the shell for both
-builds, per-suite test comparison, linting, inert host evaluation and unsigned
-archive checks. The current inventory is 24 suites and 135 cases per runner.
+| Evidence age | Verdict | What changed |
+| --- | --- | --- |
+| 9,999 ms | `ready` | All checks agree and the evidence is still fresh. |
+| 10,000 ms | `locked` | The same observations have reached the expiry limit. |
 
-## Review or operate
+Both verdicts exit successfully. **An offline verdict cannot authorize
+traffic.** Even at 9,999 ms, a live worker may have too little time left to
+apply and verify a grant safely.
 
-* Start with the [change map and runbook](docs/operations.md). The design
-  uses [seven authority boundaries](docs/architecture.md#source-map). A
-  controller restart requires a new explicit operator action, even with
-  saved intent. An unavailable writer is not evidence of closure.
-* The [installation contract](docs/installation.md) consumes **only** the
-  reviewed optimized Bazel archive. The default Cargo package is for
-  development. Keep the prior compatible bundle and policy until qualified.
-* [Disposable tests](qualification/README.md) are defined separately and have
-  not run on real systems. The [evidence checker](docs/qualification.md) tests
-  private reports for consistency, not authenticity. Neither public CI nor
-  the checker enables services or approves publication.
+## How access is controlled
 
-## How it fits together
-
-* The early guard installs default drop before networking or profile loading.
-  The controller handles authenticated local commands, selection and checks
-  without network administration privileges. Only a confirmed close permits a
-  new selection. The network worker independently checks the active profile,
-  session, generation, path and time limit, then verifies kernel readback.
-* A three-second recheck target is not a detection guarantee. A changed exit
-  can carry traffic before detection. With a qualified intact base and timer,
-  a lease must end within ten seconds of the **oldest observation start**.
-  Uncertain enforcement means unknown. Health reads never renew a lease.
-* No Direct, LAN, router, captive portal or forwarding exception. Recovery
-  requires a separately tested console and a narrow SSH reply path. Do not
-  install the example as a way to enable the system.
-
-| Platform | Status |
+| Component | Responsibility |
 | --- | --- |
-| x86_64 Linux with flake-enabled Nix and Unix peer pidfds | Development and offline checks. The first host target is a single static NixOS namespace with systemd, nftables, Tailscale and Mullvad. Evaluation only. |
-| aarch64 Linux | Requires separate toolchain, builds and qualification. |
-| Other operating systems, containers, alternate namespaces, sleep or competing firewall owners | Unsupported. |
+| `vpn-controller-guard` | Installs a default-drop policy before networking starts. |
+| `vpn-controllerd` | Accepts authenticated local commands, selects an exit and checks the path. Tailscale operates the tunnel. |
+| Network worker | Independently validates the request, updates nftables and reads the rules back from the kernel. |
+| `vpnctl` | Validates offline examples and sends operator requests to the controller. |
 
-See [build inputs](docs/build.md), [architecture](docs/architecture.md),
-[threats](docs/threat-model.md), [profile](docs/profile.md),
-[operator protocol](docs/status.md), [privacy](docs/privacy.md),
-[recovery](docs/recovery.md), [measurements](docs/benchmarks.md) and
-[release gates](docs/release.md). Read [contributing](CONTRIBUTING.md) and
-[security](SECURITY.md) before sharing anything. If you suspect a security
-issue, [report it privately](https://github.com/timfewi/vpn-egress-guard/security/advisories/new).
-There is no supported production release.
+A new selection requires confirmed closure. After a restart, the controller
+waits for explicit operator action. Reading status never renews a grant.
+If the worker is unavailable, enforcement is **unknown**.
+
+The controller aims to recheck every three seconds. Traffic can pass through
+a changed exit before the next check detects it. The design requires grants
+to expire within ten seconds of the **oldest observation's start**, assuming
+an intact, qualified base policy and timer. See the [network policy](docs/network-policy.md)
+and [network writer](docs/worker.md) for the enforcement details.
+
+## Live operation and privacy
+
+The only live profile targets [Tailscale's paid Mullvad add-on](https://tailscale.com/docs/features/exit-nodes/mullvad-exit-nodes).
+VPN access is purchased separately. Provider approval and host qualification
+are still pending.
+
+Verification contacts Mullvad and ipify even while ordinary applications
+are blocked. At the target interval, full rounds would send about **220 HTTPS
+requests per minute** plus DNS lookups. Addresses, timing and random challenge
+names can be correlated. Read the [privacy analysis](docs/privacy.md) before
+considering live checks. The guard cannot guarantee anonymity.
+
+The first evaluation target is a single static NixOS network namespace with
+systemd, nftables and Unix peer pidfds on x86_64 Linux. Other architectures,
+containers, alternate namespaces, sleep and competing firewall managers are
+outside the tested scope. There are no general exceptions for direct access,
+LAN traffic, forwarding or captive portals. Recovery requires a tested
+console and a narrow SSH reply path.
+
+## Development and review
+
+Run `just` to list the [development commands](CONTRIBUTING.md#development-shortcuts).
+Use `just check` for formatting, dependency pins and architecture checks.
+`just test` runs Cargo tests and `just bazel-test` runs the Bazel suites.
+`just ci` runs the [complete workflow](docs/ci.md), which compares 24 suites
+and 135 cases per runner.
+
+| Goal | Start here |
+| --- | --- |
+| Understand the design | [Source map](docs/architecture.md#source-map) · [Threat model](docs/threat-model.md) · [Build inputs](docs/build.md) |
+| Interpret a result | [Profile](docs/profile.md) · [Status protocol](docs/status.md) · [Operator runbook](docs/operations.md) |
+| Review deployment requirements | [Installation contract](docs/installation.md) · [Recovery](docs/recovery.md) · [Release gates](docs/release.md) |
+| Review the evidence | [Disposable lab](qualification/README.md) · [Evidence checker](docs/qualification.md) · [Measurements](docs/benchmarks.md) |
+
+Cargo builds are for development. The installation contract accepts only a
+reviewed, optimized Bazel archive. Public CI evaluates the host configuration
+without enabling services. The evidence checker verifies report consistency
+and cannot authenticate a report or approve a release.
+
+## Security
+
+Read the [security policy](SECURITY.md) and
+[report vulnerabilities privately](https://github.com/timfewi/vpn-egress-guard/security/advisories/new).
+Keep live policies, credentials, addresses and logs out of public issues.
 
 ## License
 

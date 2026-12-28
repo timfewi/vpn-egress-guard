@@ -51,6 +51,22 @@ the release payload except for the disabled profile. VM **evaluation** is
 not execution. The [disposable lab](qualification/README.md) needs separate
 reviewed artifacts and an isolated operator, never a privileged CI job.
 
+## Development shortcuts
+
+The Nix shell includes `just`. If you already have it installed, run these
+commands directly from the checkout. Each recipe uses the locked Nix shell.
+
+| Command | Action |
+| --- | --- |
+| `just` | List recipes. |
+| `just shell` | Open the development shell. |
+| `just check` | Check formatting, dependency pins and architecture. |
+| `just build` | Build the binaries and simulator with Cargo. |
+| `just test` | Run all Cargo test targets. |
+| `just bazel-test` | Run the Bazel fast suites without cached test results. |
+| `just demo` | Run the offline simulator against the closed fixture. |
+| `just ci` | Run the full `ci/check.sh` workflow. |
+
 ## A reviewable change
 
 1. Start a small local branch from a clean revision. Write a failing synthetic

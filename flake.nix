@@ -35,7 +35,7 @@
       };
       devShells.${system}.default = pkgs.mkShell {
         packages = [ bazel ] ++ native ++ (with pkgs; [
-          git cacert buildifier cargo rustc clippy rustfmt time
+          git just cacert buildifier cargo rustc clippy rustfmt time
         ]);
         BAZEL_SH = "${pkgs.bash}/bin/bash";
         GUARD_NATIVE_PATH = lib.makeBinPath native;
