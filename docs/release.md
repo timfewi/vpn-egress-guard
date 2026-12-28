@@ -62,9 +62,12 @@ not the enclosing Rust distribution. Review the compiled feature graph
 separately, including the [Rustls difference](build.md).
 The inventory namespace binds document contents and staged payload digests.
 The creation timestamp is normalized to the pinned Nix input revision for
-reproducibility. The SPDX data license covers document metadata only, not a
-license for this project or for any listed dependency. `NOASSERTION` is not
-permission to redistribute.
+reproducibility. The SPDX data license covers document metadata only.
+The root package declares `PolyForm-Noncommercial-1.0.0` from Cargo.toml
+and carries the [official license URL](https://polyformproject.org/licenses/noncommercial/1.0.0).
+Keep the [license text](../LICENSE) or that URL and all required notices
+with every copy. Dependencies retain their own licenses. A `NOASSERTION`
+field leaves the corresponding question open.
 
 Before any release, reconcile the graph with actual link inputs, transitive
 native sources, runtime closure, toolchain, build utilities and every staged
@@ -81,8 +84,9 @@ files, unicode-ident's `LICENSE-UNICODE` and the WebPKI roots data license.
 Investigate crates without conventional notice files (including asn1-rs-impl),
 legacy slash expressions normalized in the SPDX graph and sources not present
 in a target-only download. Inventory Nix support roots and their transitive
-licenses separately. The archive is not a complete attribution package. No
-project license, approved notices or contribution grant should be inferred.
+licenses separately. The project license leaves third-party attribution and
+contribution rights to be verified separately. The archive alone does not
+establish that those obligations have been met.
 
 ## Independent gates
 
@@ -92,9 +96,10 @@ project license, approved notices or contribution grant should be inferred.
    Inspect every proposed ref, including deleted blobs, authors and trailers,
    remotes, lock URLs, examples, workflow permissions, logs and outputs. Scan
    history and artifacts for secrets privately. Reject private history or
-   uncertain rights. No project license or authenticated private reporting
-   channel is supplied. An owner must approve a license, notices, attribution,
-   reporting process and the exact source refs before any publication.
+   uncertain rights. Verify the approved project license against the source
+   and inventory. An authenticated private reporting channel is still missing.
+   The owner must approve notices, attribution, the reporting process and the
+   exact source refs before any publication.
 2. **Reproducibility.** On two clean, independent builders of the same
    architecture use the same reviewed revision, pins, target set and opt mode.
    Use separate stores and output paths with no shared action outputs. Prepare

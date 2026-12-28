@@ -1,5 +1,5 @@
 {
-  "checksum": "810c6ef018ac13ebbbc54f47fd41e18884d7c03fab49adb2dca9f4db51b030d2",
+  "checksum": "9b14a336efb40ec198e22638772aba8651be576a68ac42fa7a5ca89c633df75b",
   "crates": {
     "android_system_properties 0.1.7": {
       "name": "android_system_properties",
@@ -9391,8 +9391,10 @@
         "edition": "2024",
         "version": "0.1.0"
       },
-      "license": null,
-      "license_ids": [],
+      "license": "PolyForm-Noncommercial-1.0.0",
+      "license_ids": [
+        "PolyForm-Noncommercial-1.0.0"
+      ],
       "license_file": null
     },
     "want 0.3.2": {

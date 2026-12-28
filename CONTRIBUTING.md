@@ -64,7 +64,8 @@ reviewed artifacts and an isolated operator, never a privileged CI job.
    closure after failure and the impact on locked recovery. Repeat isolated
    qualification with the exact artifacts before deployment.
 4. Review dependency provenance, licenses, attribution, feature changes and
-   hashes explicitly. An owner-approved project license, contributor terms
-   and a confirmed private reporting channel are still missing. Do not
-   redistribute, publish or accept contributions on assumed terms. Local
-   tests are not permission to promote a build. See [release gates](docs/release.md).
+   hashes explicitly. The project uses the [PolyForm Noncommercial
+   License 1.0.0](LICENSE). Contributor terms and a confirmed private
+   reporting channel still need review. Confirm rights before accepting
+   contributions. Follow the [release gates](docs/release.md) before
+   publishing any build.

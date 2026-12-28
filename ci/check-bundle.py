@@ -29,6 +29,12 @@ def inventory(data):
     by_version = {(p['name'], p['versionInfo']): p for p in packages}
     ids = {p['SPDXID'] for p in packages}
     require(len(ids) == len(by_version) == len(packages), 'Duplicate package')
+    project = tomllib.loads(Path('Cargo.toml').read_text())['package']
+    root = by_version[(project['name'], project['version'])]
+    require(root['SPDXID'] == 'SPDXRef-Guard'
+            and root['licenseDeclared'] == project['license'] == 'PolyForm-Noncommercial-1.0.0'
+            and root['licenseComments'] == 'https://polyformproject.org/licenses/noncommercial/1.0.0'
+            and doc['dataLicense'] == 'CC0-1.0', 'Incorrect project or document license')
     require(doc['SPDXID'] == 'SPDXRef-DOCUMENT' and doc['SPDXID'] not in ids, 'Invalid document ID')
     ids.add(doc['SPDXID'])
     related = set()

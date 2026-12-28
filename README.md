@@ -1,6 +1,11 @@
 # vpn-egress-guard
 A Linux VPN egress controller for verifying exit paths and enforcing outbound network policy with nftables.
 
+**Source available under the [PolyForm Noncommercial License 1.0.0](LICENSE).**
+The project permits noncommercial use and modification. Commercial use
+requires separate permission, subject to the permitted purposes in the
+license. See [License](#license) for redistribution terms.
+
 **Experimental, disabled by default, not qualified for deployment.** Tailscale
 operates the tunnel. This controller selects an eligible Mullvad exit and
 checks its identity, routes, public IPv4 and IPv6 addresses and DNS attribution.
@@ -78,5 +83,15 @@ See [build inputs](docs/build.md), [architecture](docs/architecture.md),
 [operator protocol](docs/status.md), [privacy](docs/privacy.md),
 [recovery](docs/recovery.md), [measurements](docs/benchmarks.md) and
 [release gates](docs/release.md). Read [contributing](CONTRIBUTING.md) and
-[security](SECURITY.md) before sharing anything. Source publication is blocked
-pending owner-approved licensing, attribution and private reporting arrangements.
+[security](SECURITY.md) before sharing anything. Project publication remains
+on hold pending rights review, attribution and private reporting arrangements.
+
+## License
+
+The project's own code is licensed under the [PolyForm Noncommercial
+License 1.0.0](LICENSE) (SPDX `PolyForm-Noncommercial-1.0.0`). The terms
+describe permitted personal uses and the organizations that qualify
+regardless of funding. When sharing copies, include the license or its
+[official URL](https://polyformproject.org/licenses/noncommercial/1.0.0)
+and preserve any required notices. Third-party components retain their
+respective licenses.

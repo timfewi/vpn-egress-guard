@@ -44,7 +44,10 @@ def inventory(manifest, lock, graph, flake, native, contents):
             and root in components, 'inconsistent cargo graphs')
     ids = {key: f'SPDXRef-Crate-{i}' for i, key in enumerate(sorted(components))}
     ids[root] = ROOT
-    packages = [package(ROOT, project['name'], project['version'])]
+    require(project['license'] == 'PolyForm-Noncommercial-1.0.0', 'unreviewed project license')
+    primary = package(ROOT, project['name'], project['version'], license_id=project['license'])
+    primary['licenseComments'] = 'https://polyformproject.org/licenses/noncommercial/1.0.0'
+    packages = [primary]
     relations = [relationship('SPDXRef-DOCUMENT', 'DESCRIBES', ROOT)]
     short = {}
     for key, item in components.items():
