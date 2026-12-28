@@ -7,33 +7,36 @@ table inet vpn_guard { # handle 10
         type filter hook output priority 10; policy drop;
         oifname "lo" ip daddr 127.0.0.0/8 meta l4proto { 6, 17 } th dport != { 53, 853 } accept comment "guard-0" # handle 100
         oifname "tailscale0" meta skuid 0 socket cgroupv2 level 1 "vpnrecovery.slice" ip daddr 100.72.4.5 tcp sport 22 ct direction 1 ct state 0x2 accept comment "guard-1" # handle 101
-        oifname "uplink0" meta skuid 0 socket cgroupv2 level 1 "vpntransport.slice" ip daddr 1.1.1.1 tcp dport 53 accept comment "guard-2" # handle 102
+        oifname "uplink0" meta skuid 0 socket cgroupv2 level 1 "vpntransport.slice" jump transport comment "guard-transport" # handle 90
         oifname "tailscale0" meta skuid 39801 ip daddr 100.100.100.100 tcp dport 53 accept comment "guard-3" # handle 103
         oifname "tailscale0" oif @lease ip daddr 100.100.100.100 tcp dport 53 accept comment "guard-4" # handle 104
-        oifname "uplink0" meta skuid 0 socket cgroupv2 level 1 "vpntransport.slice" ip daddr 1.1.1.1 udp dport 53 accept comment "guard-5" # handle 105
         oifname "tailscale0" meta skuid 39801 ip daddr 100.100.100.100 udp dport 53 accept comment "guard-6" # handle 106
         oifname "tailscale0" oif @lease ip daddr 100.100.100.100 udp dport 53 accept comment "guard-7" # handle 107
-        oifname "uplink0" meta skuid 0 socket cgroupv2 level 1 "vpntransport.slice" ip daddr 1.0.0.8 tcp dport 443 accept comment "guard-8" # handle 108
-        oifname "uplink0" meta skuid 0 socket cgroupv2 level 1 "vpntransport.slice" ip daddr 1.0.0.8 udp dport 3478 accept comment "guard-9" # handle 109
-        oifname "uplink0" meta skuid 0 socket cgroupv2 level 1 "vpntransport.slice" ip daddr 1.0.0.8 udp dport 41641 accept comment "guard-10" # handle 110
         oifname "tailscale0" meta skuid 39801 ip daddr != { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.0.2.0/24, 192.88.99.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/3 } tcp dport 443 accept comment "guard-11" # handle 111
         oifname "tailscale0" oif @lease ip daddr != { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.0.2.0/24, 192.88.99.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/3 } meta l4proto { 6, 17 } th dport != { 53, 853 } accept comment "guard-12" # handle 112
         oifname "lo" ip6 daddr ::1 meta l4proto { 6, 17 } th dport != { 53, 853 } accept comment "guard-13" # handle 113
         oifname "uplink0" ip6 daddr { fe80::/10, ff02::/16 } ip6 hoplimit 255 icmpv6 type { 135, 136 } icmpv6 code 0 accept comment "guard-14" # handle 114
         oifname "tailscale0" meta skuid 0 socket cgroupv2 level 1 "vpnrecovery.slice" ip6 daddr fd7a:115c:a1e0::45 tcp sport 22 ct direction 1 ct state 0x2 accept comment "guard-15" # handle 115
-        oifname "uplink0" meta skuid 0 socket cgroupv2 level 1 "vpntransport.slice" ip6 daddr 2620:fe::9 tcp dport 53 accept comment "guard-16" # handle 116
         oifname "tailscale0" meta skuid 39801 ip6 daddr fd7a:115c:a1e0::53 tcp dport 53 accept comment "guard-17" # handle 117
         oifname "tailscale0" oif @lease ip6 daddr fd7a:115c:a1e0::53 tcp dport 53 accept comment "guard-18" # handle 118
-        oifname "uplink0" meta skuid 0 socket cgroupv2 level 1 "vpntransport.slice" ip6 daddr 2620:fe::9 udp dport 53 accept comment "guard-19" # handle 119
         oifname "tailscale0" meta skuid 39801 ip6 daddr fd7a:115c:a1e0::53 udp dport 53 accept comment "guard-20" # handle 120
         oifname "tailscale0" oif @lease ip6 daddr fd7a:115c:a1e0::53 udp dport 53 accept comment "guard-21" # handle 121
-        oifname "uplink0" meta skuid 0 socket cgroupv2 level 1 "vpntransport.slice" ip6 daddr 2606:4700::8 tcp dport 443 accept comment "guard-22" # handle 122
-        oifname "uplink0" meta skuid 0 socket cgroupv2 level 1 "vpntransport.slice" ip6 daddr 2606:4700::8 udp dport 3478 accept comment "guard-23" # handle 123
-        oifname "uplink0" meta skuid 0 socket cgroupv2 level 1 "vpntransport.slice" ip6 daddr 2606:4700::8 udp dport 41641 accept comment "guard-24" # handle 124
         oifname "tailscale0" meta skuid 39801 ip6 daddr 2000::/3 ip6 daddr != { 2001::/23, 2001:db8::/32, 2002::/16, 3fff::/20 } tcp dport 443 accept comment "guard-25" # handle 125
         oifname "tailscale0" oif @lease ip6 daddr 2000::/3 ip6 daddr != { 2001::/23, 2001:db8::/32, 2002::/16, 3fff::/20 } meta l4proto { 6, 17 } th dport != { 53, 853 } accept comment "guard-26" # handle 126
     }
     chain forward { # handle 13
         type filter hook forward priority 10; policy drop;
+    }
+    chain transport { # handle 14
+        ip daddr 1.1.1.1 tcp dport 53 accept comment "guard-2" # handle 102
+        ip daddr 1.1.1.1 udp dport 53 accept comment "guard-5" # handle 105
+        ip daddr 1.0.0.8 tcp dport 443 accept comment "guard-8" # handle 108
+        ip daddr 1.0.0.8 udp dport 3478 accept comment "guard-9" # handle 109
+        ip daddr 1.0.0.8 udp dport 41641 accept comment "guard-10" # handle 110
+        ip6 daddr 2620:fe::9 tcp dport 53 accept comment "guard-16" # handle 116
+        ip6 daddr 2620:fe::9 udp dport 53 accept comment "guard-19" # handle 119
+        ip6 daddr 2606:4700::8 tcp dport 443 accept comment "guard-22" # handle 122
+        ip6 daddr 2606:4700::8 udp dport 3478 accept comment "guard-23" # handle 123
+        ip6 daddr 2606:4700::8 udp dport 41641 accept comment "guard-24" # handle 124
     }
 }

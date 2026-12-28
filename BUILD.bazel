@@ -30,6 +30,7 @@ SUITES = [
     "status",
     "tls",
     "transitions",
+    "transport_dispatch",
     "watch",
     "worker",
 ]
@@ -77,6 +78,7 @@ rust_binary(
 NFT_EXAMPLES = [
     "tests/support/nft.rs",
     "tests/fixtures/closed.json",
+    "tests/fixtures/native.json",
     "tests/fixtures/native.nft",
 ]
 
@@ -92,6 +94,7 @@ NFT_EXAMPLES = [
         "readback": ["tests/fixtures/closed.json"],
         "native_lease": NFT_EXAMPLES,
         "native_policy": NFT_EXAMPLES,
+        "transport_dispatch": NFT_EXAMPLES,
         "native_routes": [
             "examples/support/path.rs",
             "tests/fixtures/path.json",

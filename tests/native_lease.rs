@@ -45,7 +45,7 @@ fn view(
 ) -> Result<Entry, &'static str> {
     let (links, mut image) = nft::fixture();
     let mut encode = |elements| {
-        image["nftables"][2]["set"]["elem"] = elements;
+        nft::named(&mut image, "set", "lease")["elem"] = elements;
         serde_json::to_vec(&image).unwrap()
     };
     readback::observe_lease(

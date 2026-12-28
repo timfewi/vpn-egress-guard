@@ -67,7 +67,7 @@ fn field(protocol: &str, field: &str) -> Value {
 
 /// One exact encoding per selector, including comparison direction. Whole-tree
 /// equality rejects unknown fields even inside nested operands and verdicts.
-fn expressions(rule: Rule, dialect: Dialect) -> Vec<Value> {
+fn identity(rule: Rule, dialect: Dialect) -> Vec<Value> {
     let mut out = Vec::new();
     let mut test = |left: Value, op: &str, right: Value| {
         out.push(json!({"match":{"op":op,"left":left,"right":right}}));
@@ -100,6 +100,13 @@ fn expressions(rule: Rule, dialect: Dialect) -> Vec<Value> {
             test(socket, "==", json!(slice));
         }
     }
+    out
+}
+
+fn accept(rule: Rule, dialect: Dialect, mut out: Vec<Value>) -> Vec<Value> {
+    let mut test = |left: Value, op: &str, right: Value| {
+        out.push(json!({"match":{"op":op,"left":left,"right":right}}));
+    };
     let destination = || field(if rule.v6 { "ip6" } else { "ip" }, "daddr");
     match rule.target {
         Target::Loopback => test(
@@ -144,6 +151,54 @@ fn expressions(rule: Rule, dialect: Dialect) -> Vec<Value> {
     }
     out.push(json!({"accept":null}));
     out
+}
+
+fn row(chain: &str, comment: &str, expr: Vec<Value>) -> Value {
+    json!({"rule":{"family":"inet","table":TABLE,"chain":chain,"comment":comment,"expr":expr}})
+}
+
+// Kernel JSON lists declarations first, then rules in chain order. The
+// historical, ungrouped structural dialect is never used by the live adapter.
+fn graph(links: Option<&Links>, dialect: Dialect) -> Result<Vec<Value>> {
+    let grouped = dialect == Dialect::Native && links.is_some();
+    let mut rows = vec![json!({"table":{"family":"inet","name":TABLE}})];
+    for name in ["output", "forward"] {
+        rows.push(json!({"chain":{"family":"inet","table":TABLE,"name":name,"type":"filter","hook":name,"prio":10,"policy":"drop"}}));
+    }
+    if grouped {
+        rows.push(json!({"chain":{"family":"inet","table":TABLE,"name":"transport"}}));
+    }
+    rows.push(json!({"set":{"family":"inet","table":TABLE,"name":"lease","type":"iface_index","flags":["timeout"]}}));
+    let Some(links) = links else { return Ok(rows) };
+    if !links.valid() {
+        return Err(FAILED);
+    }
+    let mut children = Vec::new();
+    for (i, rule) in rules(links).into_iter().enumerate() {
+        let label = format!("guard-{i}");
+        if grouped && rule.who == Principal::Transport {
+            if rule.link != Link::Physical
+                || rule.leased
+                || !matches!(rule.target, Target::Exact(_))
+            {
+                return Err(FAILED);
+            }
+            if children.is_empty() {
+                let mut jump = identity(rule, dialect);
+                jump.push(json!({"jump":{"target":"transport"}}));
+                rows.push(row("output", "guard-transport", jump));
+            }
+            children.push(row("transport", &label, accept(rule, dialect, vec![])));
+        } else {
+            rows.push(row(
+                "output",
+                &label,
+                accept(rule, dialect, identity(rule, dialect)),
+            ));
+        }
+    }
+    rows.extend(children);
+    Ok(rows)
 }
 
 #[derive(Deserialize)]
@@ -206,12 +261,9 @@ fn decode(
         .get_mut("nftables")
         .and_then(Value::as_array_mut)
         .ok_or(FAILED)?;
-    if links.is_some_and(|l| !l.valid()) {
-        return Err(FAILED);
-    }
-    let expected = links.map(rules).unwrap_or_default();
+    let mut expected = graph(links, dialect)?;
     let header = rows.first().is_some_and(|r| r.get("metainfo").is_some());
-    if rows.len() != expected.len() + 4 + usize::from(header) {
+    if rows.len() != expected.len() + usize::from(header) {
         return Err(FAILED);
     }
     if header {
@@ -226,12 +278,16 @@ fn decode(
             return Err(FAILED);
         }
     }
+    let rows = &mut rows[usize::from(header)..];
+    if dialect == Dialect::Structural && rows[1].get("set").is_some() {
+        // The original offline fixture declares the lease before both chains.
+        expected[1..4].rotate_right(1);
+    }
     let mut handles = BTreeSet::new();
     let mut identified = header;
-    let (mut output, mut forward, mut set, mut count) = (false, false, false, 0);
     let mut entry = None;
-    let mut base = Vec::new();
-    for (i, row) in rows.iter_mut().skip(usize::from(header)).enumerate() {
+    let mut base = Vec::with_capacity(rows.len());
+    for (row, required) in rows.iter_mut().zip(expected) {
         let fields = row.as_object_mut().filter(|v| v.len() == 1).ok_or(FAILED)?;
         let (kind, record) = fields.iter_mut().next().ok_or(FAILED)?;
         let obj = record.as_object_mut().ok_or(FAILED)?;
@@ -244,51 +300,22 @@ fn decode(
         } else {
             identified = false;
         }
-        let required = match kind.as_str() {
-            "table" if i == 0 => json!({"family":"inet","name":TABLE}),
-            "chain" if i > 0 => {
-                let name = match obj.get("name").and_then(Value::as_str) {
-                    Some("output") if !output => {
-                        output = true;
-                        "output"
-                    }
-                    Some("forward") if !forward => {
-                        forward = true;
-                        "forward"
-                    }
-                    _ => return Err(FAILED),
-                };
-                json!({"family":"inet","table":TABLE,"name":name,"type":"filter","hook":name,"prio":10,"policy":"drop"})
-            }
-            "set" if i > 0 && !set => {
-                set = true;
-                if let Some(elements) = obj.remove("elem") {
-                    entry = match elements.as_array().ok_or(FAILED)?.as_slice() {
-                        [] => None,
-                        [one] => Some(element(one, dialect, index)?),
-                        _ => return Err(FAILED),
-                    };
-                }
-                json!({"family":"inet","table":TABLE,"name":"lease","type":"iface_index","flags":["timeout"]})
-            }
-            "rule" if output && set => {
-                let rule = *expected.get(count).ok_or(FAILED)?;
-                let comment = format!("guard-{count}");
-                count += 1;
-                json!({"family":"inet","table":TABLE,"chain":"output","comment":comment,"expr":expressions(rule, dialect)})
-            }
-            _ => return Err(FAILED),
-        };
-        if *record != required {
+        if kind == "set"
+            && let Some(elements) = obj.remove("elem")
+        {
+            entry = match elements.as_array().ok_or(FAILED)?.as_slice() {
+                [] => None,
+                [one] => Some(element(one, dialect, index)?),
+                _ => return Err(FAILED),
+            };
+        }
+        if required.get(kind) != Some(record) {
             return Err(FAILED);
         }
         if let Some(h) = handle {
             record["handle"] = h;
         }
         base.push(row.take());
-    }
-    if !output || !forward || !set || count != expected.len() {
-        return Err(FAILED);
     }
     Ok(View {
         base,

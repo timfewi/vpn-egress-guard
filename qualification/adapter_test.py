@@ -127,24 +127,11 @@ class CaptureCommandTests(unittest.TestCase):
 
 
 _FIXTURES = HERE.parent / 'tests/fixtures'
-POLICY = json.loads((_FIXTURES / 'closed.json').read_text())['image']['nftables']
+POLICY = json.loads((_FIXTURES / 'native.json').read_text())['image']['nftables']
 
 
 def pair(phase='install', *, milliseconds=False):
     rows = deepcopy(POLICY)
-    for row in rows:
-        for expr in row.get('rule', {}).get('expr', []):
-            if 'match' not in expr:
-                continue
-            match = expr['match']
-            left = match['left']
-            if 'socket' in left:
-                del left['socket']['level']
-            if 'ct' in left:
-                match['right'] = {'direction': 1, 'state': 2}[left['ct']['key']]
-            if left.get('payload', {}).get('protocol') == 'ip' and match['op'] == '!=':
-                match['right']['set'][-2:] = [dict(prefix=dict(addr='224.0.0.0', len=3))]
-
     text = (_FIXTURES / 'native.nft').read_text()
     for source, target in [('100.72.4.5', '100.64.1.2'), ('fd7a:115c:a1e0::45', 'fd7a:115c:a1e0::2'),
                            ('1.1.1.1', '9.9.9.9'), ('2620:fe::9', '2606:4700:4700::1111'),
@@ -166,7 +153,7 @@ def pair(phase='install', *, milliseconds=False):
         if lease:
             timer = dict(val=value, timeout=7000 if milliseconds else 7,
                          expires=residual if milliseconds else 6)
-            rows[2]['set']['elem'] = [dict(elem=timer)]
+            rows[5]['set']['elem'] = [dict(elem=timer)]
         return json.dumps(dict(nftables=rows))
 
     delay = 100 if phase in ('audit', 'stale') else 0
@@ -197,6 +184,8 @@ class PairTests(unittest.TestCase):
         for view, old, new in [
             ('before', '"handle": 101', '"handle": 901'),
             ('after', '"key": "cgroupv2"', '"key": "mark"'),
+            ('listing', 'jump transport', 'goto transport'),
+            ('after', '"jump"', '"goto"'),
             ('listing', 'level 1', 'level 2'),
             ('listing', 'level 1 ', ''),
             ('listing', 'level 1', 'level ?'),
@@ -281,8 +270,8 @@ class PairTests(unittest.TestCase):
         r = pair('closed')
         r['phase'] = 'boot'
         self.reject(r)
-        r['before'] = r['after'] = json.dumps(dict(nftables=POLICY[:5]))
-        lines = r['listing'].splitlines()
+        r['before'] = r['after'] = json.dumps(dict(nftables=POLICY[:4] + POLICY[5:6]))
+        lines = r['listing'].split('    chain transport {')[0].splitlines() + ['}']
         r['listing'] = '\n'.join(line for line in lines if ' comment ' not in line)
         self.assertIsNone(adapter.check(r, POLICY).timer)
         self.reject(r | dict(phase='closed'))

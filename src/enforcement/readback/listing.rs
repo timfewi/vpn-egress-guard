@@ -28,6 +28,9 @@ fn expression(expr: &Value) -> Result<String> {
     if expr.get("accept").is_some() {
         return Ok("accept".into());
     }
+    if let Some(target) = expr["jump"]["target"].as_str() {
+        return Ok(format!("jump {target}"));
+    }
     let m = &expr["match"];
     let (left, right) = (&m["left"], &m["right"]);
     if left.get("socket").is_some() {
@@ -124,33 +127,39 @@ pub(super) fn verify(bytes: &[u8], view: &View, first: Option<Entry>) -> Result<
         timer(lines.next().ok_or(FAILED)?, first.ok_or(FAILED)?, last)?;
     }
     expect(&mut lines, "}")?;
-    for name in ["output", "forward"] {
+    for chain in view.base.iter().filter_map(|row| row.get("chain")) {
+        let name = chain["name"].as_str().ok_or(FAILED)?;
         expect(
             &mut lines,
             &format!("chain {name} {{ # handle {}", handle("chain", name)?),
         )?;
-        expect(
-            &mut lines,
-            &format!("type filter hook {name} priority 10; policy drop;"),
-        )?;
-        if name == "output" {
-            for rule in view.base.iter().filter_map(|row| row.get("rule")) {
-                let expressions = rule["expr"]
-                    .as_array()
-                    .ok_or(FAILED)?
-                    .iter()
-                    .map(expression)
-                    .collect::<Result<Vec<_>>>()?;
-                expect(
-                    &mut lines,
-                    &format!(
-                        "{} comment {} # handle {}",
-                        expressions.join(" "),
-                        rule["comment"],
-                        rule["handle"]
-                    ),
-                )?;
-            }
+        if name != "transport" {
+            expect(
+                &mut lines,
+                &format!("type filter hook {name} priority 10; policy drop;"),
+            )?;
+        }
+        for rule in view
+            .base
+            .iter()
+            .filter_map(|row| row.get("rule"))
+            .filter(|rule| rule["chain"] == name)
+        {
+            let expressions = rule["expr"]
+                .as_array()
+                .ok_or(FAILED)?
+                .iter()
+                .map(expression)
+                .collect::<Result<Vec<_>>>()?;
+            expect(
+                &mut lines,
+                &format!(
+                    "{} comment {} # handle {}",
+                    expressions.join(" "),
+                    rule["comment"],
+                    rule["handle"]
+                ),
+            )?;
         }
         expect(&mut lines, "}")?;
     }

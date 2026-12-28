@@ -4,7 +4,7 @@ let
   inherit (pkgs) lib;
   artifacts = import ../nix/artifact.nix { inherit pkgs; };
   files = previous: {
-    links = builtins.toJSON (builtins.fromJSON (builtins.readFile ../tests/fixtures/closed.json)).links;
+    links = builtins.toJSON (builtins.fromJSON (builtins.readFile ../tests/fixtures/native.json)).links;
     profile = (if previous then "# fallback lab profile\n" else "") + ''
       schema_version = 1
       enabled = true
@@ -62,7 +62,7 @@ let
       "lab/kernel.py".source = ./kernel.py;
       "lab/capture.py".source = ./capture.py;
       "lab/adapter.py".source = ./adapter.py;
-      "lab/expected.json".source = ../tests/fixtures/closed.json;
+      "lab/expected.json".source = ../tests/fixtures/native.json;
     };
     system.activationScripts.labFiles = {
       deps = [ "etc" ];

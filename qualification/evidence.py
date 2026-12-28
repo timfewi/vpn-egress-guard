@@ -132,7 +132,7 @@ def pinned(revision, tree):
                    ('artifact.nix', 'bundle.py', 'module.nix', 'units.nix')}
     files = {str(p.relative_to(ROOT)): file(p) for p in (ROOT / 'systemd').rglob('*') if p.is_file()}
     files['policy/profile.example.toml'] = file('examples/profile.example.toml')
-    lab_links = decode((ROOT / 'tests/fixtures/closed.json').read_bytes())['links']
+    lab_links = decode((ROOT / 'tests/fixtures/native.json').read_bytes())['links']
     return source, integration, files, digest(canonical(lab_links))
 
 

@@ -28,7 +28,7 @@ git rev-parse HEAD 'HEAD^{tree}'
 nix develop --no-update-lock-file --command bash ci/check.sh
 ```
 
-Require clean status, 21 matching integration suites and 109 named passes per
+Require clean status, 22 matching integration suites and 114 named passes per
 runner, no skips, the offline examples, and a checked unsigned archive. Stop
 on any mismatch. After preparation, to repeat individual checks **offline**
 enter `nix develop --offline --no-update-lock-file` and run:

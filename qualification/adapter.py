@@ -53,40 +53,18 @@ def integer(value, low=0, high=2**63 - 1):
     return value
 
 
-def native_policy(policy, boot):
-    # Translate only the trusted, structural lab specification. The observations
-    # must independently meet it, including operators, verdicts and every range.
-    expected = deepcopy(policy[:5] if boot else policy)
-    expected[2]['set'].pop('elem')
-    for row in expected[5:]:
-        for expr in row['rule']['expr']:
-            if 'match' not in expr:
-                continue
-            match = expr['match']
-            left = match['left']
-            if 'socket' in left:
-                require(left['socket'].pop('level') == 1)  # proven in text below
-            elif 'ct' in left:
-                match['right'] = {'reply': 1, 'established': 2}[match['right']]
-            elif left == {'payload': {'protocol': 'ip', 'field': 'daddr'}} and match['op'] == '!=':
-                denied = match['right']['set']
-                exact(denied[-2:], [{'prefix': {'addr': addr, 'len': 4}}
-                                    for addr in ('224.0.0.0', '240.0.0.0')])
-                denied[-2:] = [{'prefix': {'addr': '224.0.0.0', 'len': 3}}]
-    return expected
-
-
 def image(text, policy, boot):
     data = decode(text)
     fields(data, 'nftables')
     rows = data['nftables']
-    expected = native_policy(policy, boot)
+    expected = deepcopy(policy)
+    if boot:
+        expected = [item for item in expected if 'rule' not in item
+                    and item.get('chain', {}).get('name') != 'transport']
     require(type(rows) is list and len(rows) == len(expected))
     release = rows[0]['metainfo']['release_name']
     require(type(release) is str and release.isprintable() and 0 < len(release) <= 80)
     expected[0]['metainfo']['release_name'] = release
-    if 'set' in rows[4]:  # kernel lists chains before the set
-        expected.insert(4, expected.pop(2))
     handles = set()
     for actual, wanted in zip(rows[1:], expected[1:], strict=True):
         kind, = wanted
@@ -95,6 +73,7 @@ def image(text, policy, boot):
         handles.add((kind, handle))
         wanted[kind]['handle'] = handle
         if kind == 'set':
+            exact(wanted[kind].pop('elem'), [])
             entries = actual[kind].pop('elem', [])
     exact(rows, expected)
     return rows, entries
@@ -112,6 +91,8 @@ def operand(value):
 def expression(expr):
     if 'accept' in expr:
         return 'accept'
+    if 'jump' in expr:
+        return 'jump ' + expr['jump']['target']
     test = expr['match']
     left, right = test['left'], test['right']
     if 'socket' in left:
@@ -131,7 +112,7 @@ def expression(expr):
 def listing(text, rows, timer):
     # Whole lines, not selector substrings. A comment or another rule cannot
     # supply a missing level. Each exact predicate stays on its own handle.
-    handles = {row['name']: row['handle'] for item in rows[1:5] for row in item.values()}
+    handles = {row['name']: row['handle'] for item in rows[1:] if 'rule' not in item for row in item.values()}
     lines = [line.strip(' \t') for line in text.split('\n') if line.strip(' \t')]
     expected = [f"table inet vpn_guard {{ # handle {handles['vpn_guard']}",
                 f"set lease {{ # handle {handles['lease']}", 'type iface_index', 'flags timeout']
@@ -140,11 +121,15 @@ def listing(text, rows, timer):
         timer.corroborate(element)
         expected.append(element)
     expected.append('}')
-    for chain in ('output', 'forward'):
-        expected += [f'chain {chain} {{ # handle {handles[chain]}',
-                     f'type filter hook {chain} priority 10; policy drop;']
-        if chain == 'output':
-            for row in rows[5:]:
+    for item in rows:
+        if 'chain' not in item:
+            continue
+        chain = item['chain']['name']
+        expected.append(f'chain {chain} {{ # handle {handles[chain]}')
+        if 'hook' in item['chain']:
+            expected.append(f'type filter hook {chain} priority 10; policy drop;')
+        for row in rows:
+            if 'rule' in row and row['rule']['chain'] == chain:
                 rule = row['rule']
                 body = ' '.join(map(expression, rule['expr']))
                 expected.append(f"{body} comment {json.dumps(rule['comment'])} # handle {rule['handle']}")
@@ -334,7 +319,7 @@ if __name__ == '__main__':
             result = 'packets'
         else:
             require(len(sys.argv) == 1)
-            source = Path(__file__).resolve().parents[1] / 'tests/fixtures/closed.json'
+            source = Path(__file__).resolve().parents[1] / 'tests/fixtures/native.json'
             result = replay(sys.stdin.buffer, decode(source.read_bytes())['image']['nftables'])
     except (ValueError, KeyError, TypeError, RecursionError, OSError):
         sys.exit('invalid lab record')

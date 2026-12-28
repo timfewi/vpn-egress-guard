@@ -20,7 +20,8 @@ The Python checker does not run the product, its renderer or its simulator.
 Only in the disconnected lab described below, the driver collects the following:
 
 * A read-only check at each closed checkpoint. Compare the whole laboratory
-  policy in `tests/fixtures/closed.json`, not its synthetic handle numbers.
+  policy against the independent numeric specification in `tests/fixtures/native.json`,
+  including the guarded jump and ordered transport rules, not its synthetic handle numbers.
   The bad-update check instead requires both unconditional drop chains and
   **zero** rules. For each check read `nft -a -j -n list table inet vpn_guard`,
   then `nft -a -n list table inet vpn_guard`, then repeat the JSON read. Match

@@ -10,6 +10,13 @@ listing bracketed by two policy-checked JSON readings. Only the same rule,
 order, slice and handle can supply the missing evidence. Reject either view
 alone, inconsistent brackets, unsupported formatting and late observations.
 
+**Transport dispatch.** Listing a separate socket selector per endpoint
+can exceed the helper deadline. Factor only the common physical root/slice
+condition into a single jump. Keep the unhooked destination chain private,
+including bootstrap DNS. Check both the sole incoming edge and every leaf
+in both representations. Never buy availability by reducing identity checks
+or extending the deadline.
+
 **Why leases.** A permanent allow rule with a userspace watchdog could survive both processes. Instead, an atomic nftables update leases the tunnel index under rules that also constrain interface name and destinations. Count 10,000 ms from the oldest observation on `CLOCK_BOOTTIME`, not from installation. Reserve 2000 ms for writing and confirmation. The controller withholds another 500 ms for transit and resampling and rounds down to seconds. The worker checks remaining time again and verifies kernel expiry by readback. Pending checks never extend a lease. An ambiguous write means unknown, alarm and serialized closure retries.
 
 A single privileged daemon would simplify coordination but expose network administration to client and provider parsers. Trusting only the tunnel interface would miss exit changes on the same link. Even with checks targeted every three seconds, traffic can use a changed exit before detection and confirmed revocation. Short leases trade availability during slow checks for bounded residual access only while the base rules and kernel timer remain intact.

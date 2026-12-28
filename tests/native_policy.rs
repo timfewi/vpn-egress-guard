@@ -12,7 +12,7 @@ fn matches(image: &Value, text: &str) -> bool {
 
 #[test]
 fn a_structural_example_cannot_substitute_for_linux_evidence() {
-    let (links, image) = fixture();
+    let (links, mut image) = fixture();
     let bytes = serde_json::to_vec(&image).unwrap();
     assert!(closed(&bytes, Some(&links)).is_err());
     assert!(matches(&image, LISTING));
@@ -22,14 +22,19 @@ fn a_structural_example_cannot_substitute_for_linux_evidence() {
     assert!(closed(&old, Some(&legacy_links)).is_ok());
     assert!(observe(&old, LISTING.as_bytes(), &old, Some(&legacy_links), true).is_err());
     // Each change on its own broke the original one-image comparison.
-    for path in [
-        "/nftables/6/rule/expr/2/match/left/socket",
-        "/nftables/6/rule/expr/5/match/right",
-        "/nftables/6/rule/expr/6/match/right",
-        "/nftables/16/rule/expr/2/match/right/set",
+    for (label, path) in [
+        ("guard-1", "/expr/2/match/left/socket"),
+        ("guard-1", "/expr/5/match/right"),
+        ("guard-1", "/expr/6/match/right"),
+        ("guard-11", "/expr/2/match/right/set"),
     ] {
         let mut single = legacy["image"].clone();
-        *single.pointer_mut(path).unwrap() = image.pointer(path).unwrap().clone();
+        *nft::named(&mut single, "rule", label)
+            .pointer_mut(path)
+            .unwrap() = nft::named(&mut image, "rule", label)
+            .pointer(path)
+            .unwrap()
+            .clone();
         assert!(
             closed(&serde_json::to_vec(&single).unwrap(), Some(&legacy_links)).is_err(),
             "{path}"
@@ -43,12 +48,18 @@ fn boot_requires_both_drop_chains_and_no_exceptions() {
     image["nftables"]
         .as_array_mut()
         .unwrap()
-        .retain(|row| row.get("rule").is_none());
-    let bare = LISTING
-        .lines()
-        .filter(|line| !line.contains("oifname"))
-        .collect::<Vec<_>>()
-        .join("\n");
+        .retain(|row| row.get("rule").is_none() && row["chain"]["name"] != "transport");
+    let bare = format!(
+        "{}\n}}",
+        LISTING
+            .split("chain transport")
+            .next()
+            .unwrap()
+            .lines()
+            .filter(|line| !line.contains(" comment "))
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
     let bytes = serde_json::to_vec(&image).unwrap();
     let boot = |text: &str| observe(&bytes, text.as_bytes(), &bytes, None, true).is_ok();
     assert!(boot(&bare));
@@ -97,13 +108,15 @@ fn numeric_ct_requires_exact_type_operator_and_slice() {
         ("6/match/right", json!("established")),
     ] {
         let mut bad = image.clone();
-        *bad.pointer_mut(&format!("/nftables/6/rule/expr/{key}"))
+        *nft::named(&mut bad, "rule", "guard-1")
+            .pointer_mut(&format!("/expr/{key}"))
             .unwrap() = wrong;
         assert!(!matches(&bad, LISTING), "{key}");
     }
     for key in ["level", "other"] {
         let mut bad = image.clone();
-        bad["nftables"][6]["rule"]["expr"][2]["match"]["left"]["socket"][key] = json!(1);
+        nft::named(&mut bad, "rule", "guard-1")["expr"][2]["match"]["left"]["socket"][key] =
+            json!(1);
         assert!(!matches(&bad, LISTING));
     }
 }
@@ -111,14 +124,14 @@ fn numeric_ct_requires_exact_type_operator_and_slice() {
 #[test]
 fn coalescing_the_last_two_denials_does_not_permit_a_gap_or_overlap() {
     let (_, image) = fixture();
-    for i in [16, 17] {
+    for comment in ["guard-11", "guard-12"] {
         for (addr, len) in [("224.0.0.0", 4), ("224.0.0.0", 2), ("225.0.0.0", 3)] {
             let mut bad = image.clone();
-            let set = bad["nftables"][i]["rule"]["expr"][2]["match"]["right"]["set"]
+            let set = nft::named(&mut bad, "rule", comment)["expr"][2]["match"]["right"]["set"]
                 .as_array_mut()
                 .unwrap();
             *set.last_mut().unwrap() = json!({"prefix":{"addr":addr,"len":len}});
-            let label = format!("\"guard-{}\"", i - 5);
+            let label = format!("\"{comment}\"");
             let line = LISTING.lines().find(|line| line.contains(&label)).unwrap();
             let text =
                 LISTING.replace(line, &line.replace("224.0.0.0/3", &format!("{addr}/{len}")));
@@ -131,7 +144,7 @@ fn coalescing_the_last_two_denials_does_not_permit_a_gap_or_overlap() {
 fn two_json_readings_must_agree_even_when_the_text_matches_one() {
     let (links, mut image) = fixture();
     let old = serde_json::to_vec(&image).unwrap();
-    image["nftables"][6]["rule"]["handle"] = json!(773);
+    nft::named(&mut image, "rule", "guard-1")["handle"] = json!(773);
     let new = serde_json::to_vec(&image).unwrap();
     let text = LISTING.replace("# handle 101", "# handle 773");
     let check = |a: &[u8], b: &[u8], ok| observe(a, text.as_bytes(), b, Some(&links), ok);
@@ -155,9 +168,10 @@ fn truncated_oversized_and_unrecognized_views_fail_closed() {
     ] {
         assert!(!matches(&image, &text));
     }
-    image["nftables"][2]["set"]["elem"] = json!([{"elem":{"val":9,"timeout":7,"expires":6}}]);
+    nft::named(&mut image, "set", "lease")["elem"] =
+        json!([{"elem":{"val":9,"timeout":7,"expires":6}}]);
     assert!(!matches(&image, LISTING));
-    image["nftables"][2]["set"]["elem"] = json!([]);
+    nft::named(&mut image, "set", "lease")["elem"] = json!([]);
     image["nftables"].as_array_mut().unwrap().remove(0);
     assert!(!matches(&image, LISTING));
 }

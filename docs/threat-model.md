@@ -29,6 +29,9 @@ faithfully. JSON and text are complementary representations, not independent
 trust roots. Matching handles and ordered rows detect visible replacement
 across the bracket, not handle reuse, a change restored between samples or
 mutation after the last read. A second firewall owner remains unsupported.
+The regular transport chain relies on exactly one caller. An extra entry
+would bypass the uplink, UID and socket checks, so both representations
+must prove the entire graph, not just the presence of the intended jump.
 
 IPv6 neighbour discovery is a packet-shape exception, **not** a kernel UID
 attestation. The output hook cannot reliably attribute socketless ND to a

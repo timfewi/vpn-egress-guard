@@ -12,7 +12,7 @@ const CLOSED: &str = "add table inet vpn_guard\n\
     add chain inet vpn_guard forward { type filter hook forward priority 10; policy drop; }\n\
     add set inet vpn_guard lease { type iface_index; flags timeout; }\n";
 
-fn predicate(row: Rule) -> String {
+fn identity(row: Rule) -> String {
     let name = match row.link {
         Link::Local => "lo",
         Link::Physical => UPLINK,
@@ -32,7 +32,11 @@ fn predicate(row: Rule) -> String {
             text.push_str(" meta skuid 0 socket cgroupv2 level 1 \"vpnrecovery.slice\"")
         }
     }
-    text.push_str(if row.v6 { " ip6 daddr " } else { " ip daddr " });
+    text
+}
+
+fn service(row: Rule) -> String {
+    let mut text = String::from(if row.v6 { "ip6 daddr " } else { "ip daddr " });
     match row.target {
         Target::Loopback => text.push_str(if row.v6 { "::1" } else { "127.0.0.0/8" }),
         Target::Exact(ip) => write!(text, "{ip}").unwrap(),
@@ -66,11 +70,29 @@ pub fn base(links: Option<&Links>) -> Result<String, &'static str> {
         if !links.valid() {
             return Err("invalid links");
         }
+        let mut dispatched = false;
         for (i, row) in rules(links).into_iter().enumerate() {
+            let chain = if row.who == Principal::Transport {
+                // Only these rows have an identical, unleased entry guard.
+                if row.link != Link::Physical
+                    || row.leased
+                    || !matches!(row.target, Target::Exact(_))
+                {
+                    return Err("invalid transport rule");
+                }
+                if !dispatched {
+                    batch.push_str("add chain inet vpn_guard transport\n");
+                    writeln!(batch, "add rule inet vpn_guard output {} jump transport comment \"guard-transport\"", identity(row)).unwrap();
+                    dispatched = true;
+                }
+                String::from("transport")
+            } else {
+                format!("output {}", identity(row))
+            };
             writeln!(
                 batch,
-                "add rule inet vpn_guard output {} accept comment \"guard-{i}\"",
-                predicate(row)
+                "add rule inet vpn_guard {chain} {} accept comment \"guard-{i}\"",
+                service(row)
             )
             .unwrap();
         }

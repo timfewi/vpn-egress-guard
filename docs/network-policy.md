@@ -24,7 +24,7 @@ packets that would reach an uplink during reconnection.
 | Same tunnel service | uplink0 to the finite, reviewed public transport address set | TCP 443 or UDP 3478/41641 | Base, control, relays and fixed-port traversal. Rotate addresses only through closed reconfiguration. |
 | Verifier service UID 39801 | tailscale0 to the built-in Tailscale resolver addresses | UDP/TCP destination 53 | Base, provider and nonce lookups. |
 | Same verifier | tailscale0 to public unicast only | TCP 443 | Base, fixed HTTPS probes. TLS and host allowlisting are checked in the controller, not inferred from port 443. |
-| Root SSH listener in `vpnrecovery.slice` | tailscale0 to just the preauthorized peer's two tailnet addresses | TCP source 22, conntrack reply direction and established | Base, SSH replies only, including the first SYN-ACK to a new authorized session. Not a generic mesh or established-flow permit. |
+| Root SSH socket in `vpnrecovery.slice` | tailscale0 to just the preauthorized peer's two tailnet addresses | TCP source 22, conntrack reply direction and established | Base, connected SSH replies only. A SYN-ACK without a socket match fails closed. |
 | Ordinary local processes | tailscale0 to the built-in resolver addresses only | UDP/TCP destination 53 | Lease, managed DNS. |
 | Ordinary local processes | tailscale0 to public unicast only | TCP/UDP except destination 53, 853 | Lease, application Internet traffic. No unrestricted interface pass. |
 
@@ -40,8 +40,42 @@ an independent console. The guard does not configure inbound authentication.
 | --- | --- | --- |
 | App Internet via tunnel / managed DNS | no | yes |
 | App uplink, bootstrap DNS, mesh peer, LAN, routed subnet or other resolver | no | no |
-| Approved SSH response / approved transport bootstrap | yes | yes |
+| Approved connected SSH response / approved transport bootstrap | yes | yes |
 | Arbitrary SSH peer, generic reply, forwarding | no | no |
+
+## Transport dispatch
+
+For `n` endpoints the flat decision model has `4 + 3n` transport rows:
+four bootstrap accepts and three literal service accepts per endpoint. The old
+graph repeated the same socket lookup on each row, up to 196 times. Resolving
+all these cgroups during a single numeric listing could exceed even the whole
+write budget. The installed graph instead has **one** `jump transport`, at the
+first transport row. Only `uplink0`, UID zero and a level-1 `vpntransport.slice`
+socket together reach that regular chain. Its leaves preserve family, exact
+address, protocol, destination port, verdict and original row label in order.
+It has no hook or policy. A miss returns to the next output rule, not to an
+accept. Moving later transport tests here cannot skip a denial: intervening
+rules are also conditional accepts and have no side effects. In particular
+a non-DNS service on a bootstrap-only address gets no
+exception. Forwarding still has no rules. `goto`, a second entry, changing the
+guard or moving any leaf out of the chain invalidates the entire observation.
+
+There are 18 output rules (including the jump) and at most 196 leaves, with
+three socket selectors in all. At most 39 address characters, five port digits,
+three label digits and 20 handle digits suffice. Budget 128 bytes per batch
+leaf (longest is 127 including newline), 160 per numeric text leaf and 512
+per single-line JSON leaf with normal nft spacing. Even allowing 8 KiB for the
+rest of the batch and 32 KiB per listing for fixed rows, metadata and lease,
+each is below 132 KiB. Excessive padding or unexpected formatting never
+increases the hard 512 KiB per-view limit. Constant socket work does not make
+parsing, rule installation or per-packet chain traversal constant time. Check
+latencies with actual slices and maximum wiring before enabling.
+
+`guard-sim` alone accepts `{"kind":"policy_text","links":...}`. For example,
+pipe `python3 -IB -c 'import json; print(json.dumps(dict(kind="policy_text",
+links=json.load(open("tests/fixtures/native.json"))["links"])))'` to the
+test driver. Expect one JSON string with the full closed replacement batch,
+or `false` for invalid wiring such as an empty list. No table is installed.
 
 ## Path evidence
 
@@ -79,8 +113,9 @@ reads with pinned nftables 1.1.7: `-a -j -n list table inet vpn_guard`
 Neither a process exit code nor a hash of the first image is sufficient.
 `enforcement/readback.rs` maps policy rows directly to
 ordered JSON matches, independently of `enforcement/render.rs`. It compares
-names, families, drop chains at priority 10, timeout set, output expressions,
-labels and final accept. There is no implicit accept or forward exception.
+names, families, drop chains at priority 10, timeout set, every expression,
+label and verdict. JSON declarations precede rules grouped in chain order:
+output, forward, then transport when wired. There is no implicit accept or forward exception.
 No wiring means the same drop chains and set but **zero** rules. Base installation
 requires an empty or absent element list. No identified baseline means no grant.
 
@@ -97,7 +132,8 @@ requires an empty or absent element list. No identified baseline means no grant.
   `240.0.0.0/4`, are coalesced to `224.0.0.0/3`. This covers the same final
   one-eighth of the space. Require every other prefix in order.
 * Match the complete ASCII text against the validated JSON: table, set,
-  output chain and rules, then empty forward chain, including declarations,
+  output chain and rules, empty forward chain, then the private transport
+  chain and its leaves when wired, including declarations,
   braces, comments and corresponding handles. JSON omits the cgroup level.
   Require `socket cgroupv2 level 1` with the expected quoted slice at the
   exact position on each applicable line. Require `ct direction 1 ct state 0x2`
@@ -127,7 +163,7 @@ requires an empty or absent element list. No identified baseline means no grant.
   pinned system before enabling. Never compensate for a discrepancy by adding
   time. Unexpected output is enforcement unknown and requires reconciliation.
 
-`tests/fixtures/closed.json` is a synthetic structural example with explicit
+`tests/fixtures/closed.json` is an inert legacy ungrouped example with explicit
 socket levels, symbolic conntrack values and unmerged exclusions. It is not
 a native observation. Run `cargo run --locked --offline --quiet --example guard-sim
 < tests/fixtures/closed.json` in the development shell. Expect `true`, or

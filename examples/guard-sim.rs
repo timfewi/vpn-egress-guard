@@ -12,7 +12,11 @@ use std::{
 };
 use vpn_egress_guard::domain::lease;
 use vpn_egress_guard::domain::machine::{Decision, Epoch, Machine, State, Ticket};
-use vpn_egress_guard::{domain::policy::Links, enforcement::readback, protocol::unique_json};
+use vpn_egress_guard::{
+    domain::policy::Links,
+    enforcement::{readback, render},
+    protocol::unique_json,
+};
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -239,6 +243,16 @@ struct LeaseObservation {
     observed_ms: u64,
 }
 
+fn policy_text(bytes: &[u8]) -> Option<String> {
+    let mut request = unique_json(bytes).ok()?;
+    let fields = request.as_object_mut()?;
+    if fields.len() != 2 || !fields.get("links")?.is_object() {
+        return None;
+    }
+    let links: Links = serde_json::from_value(fields.remove("links")?).ok()?;
+    render::base(Some(&links)).ok()
+}
+
 fn readback_request(bytes: &[u8]) -> Option<bool> {
     let mut request = unique_json(bytes).ok()?;
     let fields = request.as_object_mut()?;
@@ -306,6 +320,13 @@ fn main() -> ExitCode {
     // acceptance: reparse original bytes and reject duplicate nested fields.
     if let Ok(request) = serde_json::from_slice::<Value>(&bytes) {
         let verdict = match request["kind"].as_str() {
+            Some("policy_text") => {
+                let result = policy_text(&bytes)
+                    .map(Value::String)
+                    .unwrap_or(json!(false));
+                println!("{result}");
+                return ExitCode::SUCCESS;
+            }
             Some("readback" | "nft_observation") => Some(readback_request(&bytes).unwrap_or(false)),
             // No I/O driver or timer, and only the inert replay implementation.
             Some("path_observation") => Some(

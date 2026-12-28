@@ -29,11 +29,8 @@ add set inet vpn_guard lease { type iface_index; flags timeout; }
 fn inventory_matches_independent_dual_stack_fixture_in_order() {
     let batch = base(Some(&wiring())).unwrap();
     let closed = base(None).unwrap();
-    let mut lines = batch
-        .strip_prefix(closed.as_str())
-        .unwrap()
-        .lines()
-        .enumerate();
+    let mut lines = batch.strip_prefix(closed.as_str()).unwrap().lines();
+    let mut number = 0;
     let data = "meta l4proto { tcp, udp } th dport != { 53, 853 }";
     let tunnel = "meta oifname \"tailscale0\"";
     let transport =
@@ -65,10 +62,26 @@ fn inventory_matches_independent_dual_stack_fixture_in_order() {
         ),
     ] {
         let mut check = |predicate: String| {
-            let (i, line) = lines.next().unwrap();
+            let i = number;
+            number += 1;
+            let rule = if let Some(service) = predicate.strip_prefix(transport) {
+                if i == 2 {
+                    assert_eq!(lines.next(), Some("add chain inet vpn_guard transport"));
+                    assert_eq!(
+                        lines.next().unwrap(),
+                        format!(
+                            "add rule inet vpn_guard output {transport} jump transport comment \"guard-transport\""
+                        )
+                    );
+                }
+                format!("transport{service}")
+            } else {
+                format!("output {predicate}")
+            };
+            let line = lines.next().unwrap();
             assert_eq!(
                 line,
-                format!("add rule inet vpn_guard output {predicate} accept comment \"guard-{i}\"")
+                format!("add rule inet vpn_guard {rule} accept comment \"guard-{i}\"")
             );
         };
         let dst = format!("{family} daddr");
