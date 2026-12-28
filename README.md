@@ -22,18 +22,35 @@ bazel test --lockfile_mode=error --nocache_test_results //:fast_tests
 cargo test --locked --all-targets
 bazel-bin/vpnctl profile validate --offline examples/profile.example.toml
 bazel-bin/vpnctl explain --offline examples/evidence.json
+bazel-bin/guard-sim < tests/fixtures/closed.json
 expired=$(mktemp)
 sed 's/9999/10000/' examples/evidence.json > "$expired"
 bazel-bin/vpnctl explain --offline "$expired"
 rm -- "$expired"
 ```
 
-Expect **valid**, **ready**, then **locked**, one per line. The synthetic
-observations agree at 9,999 ms. At 10,000 ms they have expired. Both verdicts
+Expect **valid**, **ready**, **true**, then **locked**, one per line. `true`
+means the fixture matches the closed policy. The synthetic observations
+agree at 9,999 ms. At 10,000 ms they have expired. Both evidence verdicts
 exit successfully. Malformed input fails without echoing its contents.
 An offline result **cannot authorize traffic**. Even fresh evidence may have
 no time left for a safe write. Run `ci/check.sh` in the shell for both
-builds, nonempty test comparison, linting and inert host evaluation.
+builds, per-suite test comparison, linting, inert host evaluation and unsigned
+archive checks. The current inventory is 18 suites and 84 cases per runner.
+
+## Review or operate
+
+* Start with the [change map and runbook](docs/operations.md). The design
+  uses [seven authority boundaries](docs/architecture.md#source-map). A
+  controller restart requires a new explicit operator action, even with
+  saved intent. An unavailable writer is not evidence of closure.
+* The [installation contract](docs/installation.md) consumes **only** the
+  reviewed optimized Bazel archive. The default Cargo package is for
+  development. Keep the prior compatible bundle and policy until qualified.
+* [Disposable tests](qualification/README.md) are defined separately and have
+  not run on real systems. The [evidence checker](docs/qualification.md) tests
+  private reports for consistency, not authenticity. Neither public CI nor
+  the checker enables services or approves publication.
 
 ## How it fits together
 

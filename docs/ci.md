@@ -19,12 +19,17 @@ build sandbox alone to isolate untrusted changes.
    Check the actual numeric Bazel version, Rust formatting, Buildifier and
    Clippy with warnings denied. Refuse lockfile updates. `ci/locks.py` also
    checks package identity, public source URL and SHA-256 across the two
-   crate graphs, including development and target-specific entries.
+   crate graphs, including development and target-specific entries. Exercise
+   the [architecture checker](architecture.md#source-map) and its negative
+   controls and run the [evidence validator](qualification.md) self-test.
 2. Build the three programs and test driver separately. Run all Cargo targets
    and uncached `//:fast_tests`. `ci/compare.py` matches every `tests/*.rs`
    against the queried suite, counts *passing Rust cases*, and requires the
-   same multiset of case names from both runners. Empty suites, ignored cases,
-   missing logs and mismatched totals fail. Zero-case binary harnesses are
+   same unique case names **within each suite**. Check Cargo harness boundaries
+   and Bazel log labels, not just totals. Empty integration suites, ignored or
+   filtered cases, repeated suites, missing logs and mismatched totals fail.
+   Require the same counts as the evidence format (18 suites, 84 cases per
+   runner). Zero-case binary harnesses are
    not counted as tests. Add new integration files to `SUITES` and declare
    every included file and child executable in `BUILD.bazel`.
 3. Run real binaries using Cargo metadata and Bazel output directories, not
@@ -33,6 +38,13 @@ build sandbox alone to isolate untrusted changes.
    Each child gets an empty environment and a 30-second limit. The Rust suites
    also cover empty or oversized frames, lost acknowledgements, path changes,
    generated time bounds, reordering, redaction and in-memory TLS.
+4. Build `//:release_bundle` and its three `-c opt` programs. Check every
+   member against the expected files and SPDX graph. Exercise the staging
+   reader with malformed headers, corrupted payloads and mismatched review
+   data. A local comparison of copies tests the command, **not** independent
+   reproducibility. No service is activated and no VM is launched. The separate
+   [lab evaluation](../qualification/README.md) and host execution remain
+   operator responsibilities.
 
 For example, the nested command `["lock"]` was accepted by the generic Rust
 decoder as if it were `{"command":"lock"}`. An array could also stand in for

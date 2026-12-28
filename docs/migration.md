@@ -21,6 +21,10 @@ previous grants are an input to a fresh installation.
 | Local v1 framing and authenticated `status`, `list`, `select`, `verify`, `lock` | ipc: actual Unix frames, invalid input and denied actions | Separate operator and observer permissions, observation no longer implies lock | Service credentials and process lifetime |
 | Private health and restart intent | `status`, `ipc`: expired exports, redaction and restart | Dedicated read-only research view, no active identity in health, no restored grant | Boot rollover, stale files and recovery |
 | Cargo builds and Rust TLS tests | `executables`, `tls`, `provider` on both runners | Add Bazel graph, pinned Nix shell and unsigned packaging | Independent builds, licenses and dependency review |
+| Closed baseline before any grant | `readback`: matching and altered ordered expressions, leases and ND | Reject unknown, duplicate or incomplete first images | Actual nft JSON, timers and ND packets |
+| Single writer through lock, loss and restart | `lifecycle`: full queue, interrupted reads, helper fence, late effects and failed removal | No automatic replay, even of valid saved intent | Host scheduling, cleanup and measured last packet |
+| Strict dual-stack application and verifier paths | `path_evidence`: paired routing, resolver and exit mutations | Reject extra policy rules and changed identities, not only bad default routes | Actual TUN, browser namespace and provider |
+| Disabled installation | `nix/checks.nix`, `ci/artifacts.py`, evidence self-test | Bind reviewed opt bytes to units, helper closure and policy hashes | [Staged identity](installation.md), [disposable lab](../qualification/README.md) and same-disk rollback |
 
 The [worker](worker.md) and [host integration](recovery.md) still require
 real kernel, service and recovery exercises. An in-memory test of a transport

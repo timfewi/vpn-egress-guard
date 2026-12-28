@@ -87,7 +87,7 @@ This is fault detection, not a way to make suspend safe. Inhibit sleep.
 | Route helper / nft command | 450 / 650 each, plus 150 for kill and reap on failure. No successful receipt on timeout. |
 | Private frame / complete client exchange | 300 per send and initial worker request read, 2800 for a client round trip including queue and reply. A timeout abandons the stream, not the writer. |
 | Lock after admission | At most one outstanding exchange (2800) or PATCH (750), then one close exchange (2800). The 5600 budget excludes local scheduling, CPU and durable file operations. Never promise confirmed closure after a timeout. |
-| Verification | Target 3000 between starts, never overlap checks. A tick, slow check or dispatch can delay the next start. Web reads have their own bounded deadlines. No status request starts one. |
+| Verification | Target 3000 between starts, never overlap checks. Wake for inspection 20 ms before that target or at the earlier 500 ms idle audit. A slow check, audit or dispatch can still delay the next start. No status request starts one. |
 | TTL / write | Absolute maximum oldest start + 10000. Recompute just before submission, reserving 2000. Confirm strictly before 2000 elapses, respecting `network-policy.md` rounding bounds. |
 
 File sync, kernel scheduling, process creation and uninterruptible sleep do
@@ -124,3 +124,6 @@ milliseconds. These are injected delays, not performance or packet results.
   next poll even with ready change, tick and completion. A dropped Unix peer
   cannot collect a later success. A stale hint after interrupted removal is
   discarded on restart or blocks startup, never authorizes a PATCH.
+* Previous start 100, next target 3100, idle audit due 3300. With no pending
+  check the audit wakes at 3080 instead. Commands do not reset this deadline.
+  The lead is a scheduling allowance, not a measured latency or extra TTL.

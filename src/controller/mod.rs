@@ -36,7 +36,7 @@ use tokio::{
     net::UnixListener,
     signal::unix::{SignalKind, signal},
     sync::Notify,
-    time::{MissedTickBehavior, interval},
+    time::sleep,
 };
 use uuid::Uuid;
 use verification::Check;
@@ -145,14 +145,21 @@ impl Controller {
     }
     async fn drive(&mut self, mut queue: Scheduler<Call>, fault: Arc<Notify>) -> Result<()> {
         let mut term = signal(SignalKind::terminate()).map_err(|_| UNAVAILABLE)?;
-        let mut tick = interval(Duration::from_millis(500));
-        tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        let mut periodic = 0;
         let mut events = self.monitor.subscribe();
         loop {
             if !continuous(self.clocks, sample()) {
                 return Err("unexpected resume");
             }
             let active = self.intent.is_some();
+            let recheck = (active && self.pending.is_none()).then_some(self.next);
+            let delay = scheduler::audit_delay(boottime(), periodic, recheck);
+            let audit = async {
+                // A due audit must win against an always-ready normal queue.
+                if delay > 0 {
+                    sleep(Duration::from_millis(delay)).await;
+                }
+            };
             let changed = async {
                 // Monitor health is also sampled on every audit and before
                 // selection. Ignore harmless churn only while already closed.
@@ -173,7 +180,7 @@ impl Controller {
                 _=term.recv()=>return Ok(()),
                 _=fault.notified()=>return Err(FAILED),
                 _=self.writer.lost()=>return Err(FAILED),
-                item=queue.next(changed,async { tick.tick().await; },completed)=>item?,
+                item=queue.next(changed,audit,completed)=>item?,
             };
             match item {
                 Dispatch::Lock(call) => {
@@ -192,11 +199,13 @@ impl Controller {
                         continue;
                     }
                     self.publish()?;
-                    if self.intent.is_some() && self.pending.is_none() && boottime() >= self.next {
+                    if self.intent.is_some()
+                        && recheck.is_some_and(|target| boottime() >= scheduler::recheck_at(target))
+                    {
                         self.begin(None).await?;
                     }
                     // Avoid an immediate second audit after a slow exchange.
-                    tick.reset();
+                    periodic = boottime().checked_add(500).ok_or(UNAVAILABLE)?;
                 }
                 Dispatch::Command(call) => {
                     let selection = matches!(call.command, Command::Select { .. })

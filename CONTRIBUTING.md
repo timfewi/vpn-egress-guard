@@ -1,7 +1,7 @@
 # Contributing to the experimental guard
 
 Start with the [offline demo](README.md), [trust boundary](docs/threat-model.md)
-and [behavior matrix](docs/migration.md). No test needs a VPN account,
+and [behavior matrix](docs/migration.md). No public CI test needs a VPN account,
 administrator rights, a running daemon, real DNS or a host configuration.
 Use generated identities, injected observations, temporary files, in-memory
 TLS and local Unix peers. Never reproduce a fault on an operator machine.
@@ -28,6 +28,8 @@ cargo fmt --all
 buildifier BUILD.bazel MODULE.bazel build/*.bazel build/*.bzl
 cargo test --locked --test lease
 bazel test --lockfile_mode=error --nocache_test_results //:lease_test
+python3 -IB qualification/evidence.py --self-test
+nix eval --no-update-lock-file --raw .#qualification.x86_64-linux.drvPath
 ci/check.sh
 git diff --check
 ```
@@ -37,6 +39,15 @@ format checks, Clippy with warnings denied, pin comparison and offline demos.
 Stage new flake sources locally before evaluating them. Never resolve a test
 binary by searching PATH. See [build notes](docs/build.md) before touching
 native inputs, TLS or the lockfiles.
+
+The named inventory includes `readback`, `lifecycle` and `path_evidence`.
+Use the [change map](docs/operations.md#what-changed) to find fixtures and
+effect owners. Changes to suites or counts require a reviewed matching update
+to the [evidence schema](qualification/schema.json) and documentation. Do not
+ignore, filter or rename away a failing case. Keep synthetic examples out of
+the release payload except for the disabled profile. VM **evaluation** is
+not execution. The [disposable lab](qualification/README.md) needs separate
+reviewed artifacts and an isolated operator, never a privileged CI job.
 
 ## A reviewable change
 

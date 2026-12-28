@@ -8,8 +8,11 @@ import sys
 
 pid = int(sys.argv[1])
 proc = Path('/proc') / str(pid)
-assert Path('/etc/lab/loss.py').is_file() and os.stat(proc).st_uid == 39802
-assert 'T (stopped)' in (proc / 'status').read_text()
+assert Path('/etc/lab/loss.py').is_file() and pid > 1
+# Non-dumpable processes can have root-owned procfs entries. Check credentials
+# and stopped state from the same status sample instead of inode ownership.
+status = dict(row.split(':', 1) for row in (proc / 'status').read_text().splitlines())
+assert status['Uid'].split() == ['39802'] * 4 and status['State'].strip() == 'T (stopped)'
 sockets = {os.readlink(fd) for fd in (proc / 'fd').iterdir()}
 
 

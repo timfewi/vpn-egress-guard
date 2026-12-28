@@ -49,7 +49,8 @@ Read `ip` JSON via a fixed executable and argument vocabulary. Check link
 name, index and flags, both table 52 defaults and other tunnel prefixes.
 Reject ambiguous routing policy, multipath, explicit subnet routing and
 UID-specific rules. Check effective routing and source for an ordinary UID and
-the verifier to a public sentinel per family and the active resolver. This is a
+the verifier to a public sentinel per family and **both** built-in resolver
+addresses, even though only one nameserver may be configured. This is a
 local lookup, not a packet. Compare immutable samples before and after probes
 and independently at the writer. Subscribe to link, address, route and rule
 changes before sampling. Reject interruptions, loss, malformed events and

@@ -83,6 +83,12 @@ drift and rounds up another millisecond. Reject clock steps, missing controls,
 ambiguous units or any traffic after the ceiling. Review full traces, including
 peer packets, not only summaries. Do not subtract timestamps across hosts.
 
+Use the fresh paired `locked-ssh`, `missing-ssh` and `fallback-ssh` captures
+for the three separate recovery attempts. In each family require the allowed
+reply, the attempted alternate source and **no** reply to that source on both
+ends. These guests reuse addresses. An earlier boot's replies cannot establish
+recovery on the next boot.
+
 ## Still required separately
 
 The extra wires intentionally violate the production route topology. Neither

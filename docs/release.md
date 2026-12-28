@@ -3,6 +3,9 @@
 **Local review only. No signing, publication or deployment approval.** The
 first build target is x86_64 Linux. The service defaults to off. A successful
 build demonstrates a source and archive contract, not working host protection.
+Keep the previous qualified release and matching configuration available. Use
+the [operator handoff](operations.md) for the change map, diagnostics and cold
+rollback. A prior source revision alone is not a qualified fallback image.
 
 ## Rebuild and inspect
 
@@ -12,9 +15,11 @@ remote execution. From the pinned shell:
 
 ```sh
 ci/check.sh
-bazel build --lockfile_mode=error -c opt //:vpnctl //:vpn-controllerd //:vpn-controller-guard //:release_bundle
+bazel build --lockfile_mode=error --nofetch -c opt //:vpnctl //:vpn-controllerd //:vpn-controller-guard //:release_bundle
 out=$(bazel info --lockfile_mode=error -c opt bazel-bin)
 python3 -IB ci/check-bundle.py "$out"
+python3 -IB ci/artifacts.py "$out/release.tar"
+python3 -IB nix/bundle.py inventory "$out/release.tar"
 sha256sum "$out/release.tar"
 ```
 
@@ -69,6 +74,16 @@ compiler runtime exceptions. Check target-specific and dual-license choices.
 Preserve required text and credit contributors. Any unresolved ownership,
 attribution, redistribution or contributor terms block publication.
 
+Inspect the pinned sources, not just package labels. In particular check both
+`LICENSE` and `aws-lc/LICENSE` in aws-lc-sys and its embedded notices, Ring's
+`LICENSE`, `LICENSE-BoringSSL` and `LICENSE-other-bits`, the three Rustls license
+files, unicode-ident's `LICENSE-UNICODE` and the WebPKI roots data license.
+Investigate crates without conventional notice files (including asn1-rs-impl),
+legacy slash expressions normalized in the SPDX graph and sources not present
+in a target-only download. Inventory Nix support roots and their transitive
+licenses separately. The archive is not a complete attribution package. No
+project license, approved notices or contribution grant should be inferred.
+
 ## Independent gates
 
 1. **Source review.** Rehearse the public path in an independent clean clone
@@ -108,3 +123,29 @@ attribution, redistribution or contributor terms block publication.
    evidence is a stop condition. A separate owner release decision is required
    to bind any later signature to qualified digests. Source approval alone is
    never sufficient.
+
+## Decision record, still open
+
+Keep originals outside the checkout. After independent builds, with two distinct
+local files and the private operational report, use these offline gates:
+
+```sh
+python3 -IB nix/bundle.py compare "$A" "$B"
+python3 -IB qualification/evidence.py check "$REPORT"
+```
+
+The first matches all 16 entries, including the manifest, and the complete
+tar without extraction. The second rejects missing, stale or inconsistent
+records. A pass cannot prove independent builders, truth, custody or authority.
+Authenticate every receipt in the [sign-off checklist](qualification.md).
+
+* **Human source acceptance:** inspect history, proposed refs, provenance,
+  private data, remaining risk and the actual diff. No automatic acceptance.
+* **Deployment:** separate approval after [staging](installation.md), all
+  [isolated lab cases](../qualification/README.md), real provider permission,
+  hardware and browser packet observations, timing, costs, power failure and
+  [closed rollback with the previous matching policy](recovery.md). Pending.
+* **Publication:** no release or source distribution until ownership, license,
+  attribution, notices, contribution terms, privacy, security review and a
+  tested [private reporting route](../SECURITY.md) are resolved. Neither
+  deployment approval nor local verification grants publication rights.

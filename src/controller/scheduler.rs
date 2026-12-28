@@ -19,6 +19,19 @@ const CLOSED: &str = "dispatch interrupted";
 type Result<T> = std::result::Result<T, &'static str>;
 pub const CAPACITY: usize = 16;
 
+/// Leave a scheduling and inspection allowance inside the recheck target.
+/// This never changes the lease or its oldest observation.
+pub(super) fn recheck_at(target: u64) -> u64 {
+    const INSPECTION_LEAD: u64 = 20;
+    target.saturating_sub(INSPECTION_LEAD)
+}
+
+/// The absolute periodic deadline prevents postponement by ordinary commands.
+pub fn audit_delay(now: u64, periodic: u64, recheck: Option<u64>) -> u64 {
+    let wake = recheck.map_or(periodic, |target| periodic.min(recheck_at(target)));
+    wake.saturating_sub(now)
+}
+
 // A connection opened before or during a lock cannot request a later reopen.
 // This also fences handlers still reading a partial frame at the barrier.
 struct Barrier {

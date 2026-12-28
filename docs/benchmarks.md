@@ -84,6 +84,8 @@ failed probes, bursts, timeouts, retries and failure-load runs separately.
 * `measured`: uninterrupted valid selection. Measure **all** recheck intervals
   start to start and retain the maximum. At the 3000 ms target 1200 complete
   rounds would issue 13200 HTTPS requests, including 7200 fresh challenges.
+  The [scheduler](worker.md) can start up to 20 ms early for a periodic
+  recheck. Budget for those extra requests and measure actual intervals.
   This is arithmetic, not an observed rate. The [evidence gate](qualification.md)
   requires the target in this controlled sample, at least 1199 full rounds'
   worth of requests and challenge lookups allowing for the sample boundary,

@@ -8,7 +8,7 @@ use std::{
 };
 use uuid::Uuid;
 use vpn_egress_guard::{
-    controller::scheduler::{CAPACITY, Dispatch, inbox, restart},
+    controller::scheduler::{CAPACITY, Dispatch, audit_delay, inbox, restart},
     domain::{
         identity::{Observed, Path, Stamp},
         lease::{self, continuous},
@@ -78,6 +78,23 @@ async fn completed_probe_beats_status_pressure_but_is_obsolete_after_lock() {
     assert!(
         matches!(scheduler.next(pending(),ready(()),ready(ticket)).await.unwrap(),Dispatch::Completed(t) if t==ticket)
     );
+    // At 2800 the next 500 ms idle tick would be late. Pull it forward
+    // for the original target even if commands keep arriving before then.
+    let target = ticket.start_ms + lease::INTERVAL;
+    assert_eq!(target, 3100);
+    assert_eq!(audit_delay(2800, 3300, None), 500); // locked or probe pending
+    assert_eq!(audit_delay(2800, 3300, Some(target)), 280);
+    assert_eq!(audit_delay(3079, 3300, Some(target)), 1);
+    assert_eq!(audit_delay(3080, 3300, Some(target)), 0);
+    assert_eq!(audit_delay(3101, 3300, Some(target)), 0);
+    assert_eq!(audit_delay(2800, 2801, Some(target)), 1);
+    assert!(matches!(
+        scheduler
+            .next(pending(), ready(()), pending::<()>())
+            .await
+            .unwrap(),
+        Dispatch::Audit
+    ));
     tx.connection().offer(99, true).unwrap();
     assert!(matches!(
         scheduler

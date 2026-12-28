@@ -94,6 +94,7 @@ sequenceDiagram
     C->>W: new authenticated connection
     W->>K: reset, compare, issue new session only if closed
     W-->>C: generation zero, no restored grant
+    C->>C: forget durable hint before dispatch or fail startup
 ```
 
 ## Decision path
@@ -140,3 +141,25 @@ sequenceDiagram
 * Any mismatch, lock, loss of a route event stream, wake or restart invalidates
   in-flight evidence and requests closure. Only confirmed closure yields
   `locked`. On loss of the base policy do not infer safety from a timer.
+
+## Review boundaries after integration
+
+* `domain::policy` supplies the classifier and the inert renderer. At reset,
+  `enforcement::readback` reconstructs expected ordered JSON from policy, not
+  from the renderer or the first listing. Later audits also check continuity.
+  This catches serialization and readback drift, not a mistake shared by the
+  policy itself. [Real packets](network-policy.md) must test those assumptions.
+* `controller::scheduler` admits locks ahead of ready work, interrupts reads
+  and invalidates earlier connections. `verification` keeps the oldest start
+  through submission. A started preference mutation or writer exchange runs
+  to its bounded result. Unknown cleanup fences further effects. See the
+  [timelines](worker.md#scheduling-and-time-bounds) and [restart rules](status.md).
+* `platform::topology` checks the ordered routing policy. The worker samples
+  independently. The provider owns exit identity, HTTPS and DNS attribution.
+  Neither [synthetic observations](provider.md) nor a reported health state
+  can be submitted as live authority by an operator.
+* The [installation](installation.md) joins the optimized files, service
+  projection, helpers and policy hashes. The [qualification report](qualification.md)
+  and [isolated lab](../qualification/README.md) are outside the runtime trust
+  path. No product component accepts them in place of a check. See the
+  [runbook](operations.md) for custody, diagnostics and closed rollback.

@@ -59,5 +59,6 @@ Cargo lock, inspect normal and dev trees, then run `CARGO_BAZEL_REPIN=1 bazel
 build //:vpnctl` and a normal `bazel test //:fast_tests` to repin the generated
 `Cargo.Bazel.lock` and `MODULE.bazel.lock`. Review URLs, hashes, platform,
 licenses, native sources and tool pins, then rerun locked builds and tests. Do
-not use repinning in CI. A package version change also updates `VERSION` and
-the module version. Keep both runners' observable behavior aligned.
+not use repinning in CI. A package version change also updates the `VERSION`
+constant in `BUILD.bazel`, the module version in `MODULE.bazel` and the
+qualification schema. Keep both runners' observable behavior aligned.
