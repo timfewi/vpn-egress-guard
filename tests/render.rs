@@ -74,7 +74,7 @@ fn inventory_matches_independent_dual_stack_fixture_in_order() {
         let dst = format!("{family} daddr");
         check(format!("meta oifname \"lo\" {dst} {local} {data}"));
         if family == "ip6" {
-            check("meta oifname \"uplink0\" ip6 daddr { fe80::/10, ff02::/16 } ip6 hoplimit 255 icmpv6 type { 135, 136 }".into());
+            check("meta oifname \"uplink0\" ip6 daddr { fe80::/10, ff02::/16 } ip6 hoplimit 255 icmpv6 type { 135, 136 } icmpv6 code 0".into());
         }
         check(format!(
             "{tunnel} meta skuid 0 socket cgroupv2 level 1 \"vpnrecovery.slice\" {dst} {recovery} tcp sport 22 ct direction reply ct state established"

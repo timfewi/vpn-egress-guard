@@ -42,7 +42,6 @@ pub enum Principal {
     Verifier,
     Transport,
     Recovery,
-    Kernel,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Link {
@@ -94,7 +93,9 @@ pub fn rules(links: &Links) -> Vec<Rule> {
         };
         allow(Any, Local, Loopback, Data, false);
         if v6 {
-            allow(Kernel, Physical, Neighbour, NeighbourDiscovery, false);
+            // ND has no reliable socket UID. Untrusted raw sockets are outside
+            // the supported host model. Check the actual packet shape instead.
+            allow(Any, Physical, Neighbour, NeighbourDiscovery, false);
         }
         let management = Exact(if v6 {
             links.recovery6.into()
@@ -128,7 +129,7 @@ pub fn rules(links: &Links) -> Vec<Rule> {
 pub enum Transport {
     Tcp,
     Udp,
-    NeighbourDiscovery,
+    Icmpv6 { kind: u8, code: u8, hop_limit: u8 },
     Other,
 }
 pub struct Packet {
@@ -166,7 +167,14 @@ impl Rule {
             Flow::SshReply => {
                 p.protocol == Transport::Tcp && p.reply && p.established && p.source_port == 22
             }
-            Flow::NeighbourDiscovery => p.protocol == Transport::NeighbourDiscovery,
+            Flow::NeighbourDiscovery => matches!(
+                p.protocol,
+                Transport::Icmpv6 {
+                    kind: 135 | 136,
+                    code: 0,
+                    hop_limit: 255
+                }
+            ),
             Flow::Data => {
                 matches!(p.protocol, Transport::Tcp | Transport::Udp)
                     && !matches!(p.destination_port, 53 | 853)

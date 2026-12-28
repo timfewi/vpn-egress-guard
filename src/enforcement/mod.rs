@@ -1,5 +1,6 @@
 //! The service module alone constructs the live kernel adapter under a fence.
-pub mod nft;
+mod nft;
+pub mod readback;
 pub mod render;
 mod service;
 pub mod worker;

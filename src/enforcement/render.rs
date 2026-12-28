@@ -23,7 +23,7 @@ fn predicate(row: Rule) -> String {
         text.push_str(" meta oif @lease");
     }
     match row.who {
-        Principal::Any | Principal::Kernel => {}
+        Principal::Any => {}
         Principal::Verifier => write!(text, " meta skuid {CONTROLLER}").unwrap(),
         Principal::Transport => {
             text.push_str(" meta skuid 0 socket cgroupv2 level 1 \"vpntransport.slice\"")
@@ -51,7 +51,9 @@ fn predicate(row: Rule) -> String {
         Flow::Tcp(port) => write!(text, " tcp dport {port}").unwrap(),
         Flow::Udp(port) => write!(text, " udp dport {port}").unwrap(),
         Flow::SshReply => text.push_str(" tcp sport 22 ct direction reply ct state established"),
-        Flow::NeighbourDiscovery => text.push_str(" ip6 hoplimit 255 icmpv6 type { 135, 136 }"),
+        Flow::NeighbourDiscovery => {
+            text.push_str(" ip6 hoplimit 255 icmpv6 type { 135, 136 } icmpv6 code 0")
+        }
         Flow::Data => text.push_str(" meta l4proto { tcp, udp } th dport != { 53, 853 }"),
     }
     text

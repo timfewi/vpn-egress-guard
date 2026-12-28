@@ -19,7 +19,7 @@ packets that would reach an uplink during reconnection.
 | Socket identity | Interface and exact scope | Protocol | Lifetime and reason |
 | --- | --- | --- | --- |
 | Local processes | lo to loopback addresses only | TCP/UDP except destination 53, 853 | Base, local IPC. No resolver proxy. |
-| Kernel | uplink0 to IPv6 link-local or link multicast | ND solicitation/advertisement, hop limit 255 | Base, static IPv6 link setup. No IPv4 IP exception for ARP. |
+| No socket identity (ND only) | uplink0 to `fe80::/10` or `ff02::/16` | ICMPv6 types 135/136 only, code 0, hop limit 255 | Base, static IPv6 link setup. No IPv4 IP exception for ARP. |
 | Root Tailscale service in `vpntransport.slice` | uplink0 to the configured bootstrap resolver per family | UDP/TCP destination 53 | Base, resolve control endpoints. Use a private resolver view for that service. |
 | Same tunnel service | uplink0 to the finite, reviewed public transport address set | TCP 443 or UDP 3478/41641 | Base, control, relays and fixed-port traversal. Rotate addresses only through closed reconfiguration. |
 | Verifier service UID 39801 | tailscale0 to the built-in Tailscale resolver addresses | UDP/TCP destination 53 | Base, provider and nonce lookups. |
@@ -67,3 +67,43 @@ not identifiable here. TLS attribution of all nonce responses is necessary
 but does not prove future DNS behavior. An interface grant is not peer
 attestation. Detection, confirmed closure and expiry have different latencies.
 These are offline design constraints, not evidence of kernel packet behavior.
+
+## Independent installation barrier
+
+The worker replaces only `inet vpn_guard` in a single batch. It then asks the
+pinned nftables 1.1.7 for `-a -j -n list table inet vpn_guard` (schema 1).
+Success requires a complete bounded listing, not a process exit code or a hash
+of whatever came back. `enforcement/readback.rs` maps policy rows directly to
+ordered JSON matches, independently of `enforcement/render.rs`. It compares
+names, families, drop chains at priority 10, timeout set, output expressions,
+labels and final accept. There is no implicit accept or forward exception.
+No wiring means the same drop chains and set but **zero** rules. Installation
+requires an empty or absent element list. No identified baseline means no grant.
+
+* Limit 512 KiB, integer-only, no duplicate keys at any depth, unknown fields,
+  unrecognized operators, aliases, expression reordering or extra rows. JSON
+  whitespace and object key ordering do not matter. Release nickname is
+  informational. Handles must be positive, unique by kind and stable in later
+  listings. An explicit reset establishes new handles after a fresh full check.
+  The structural parser can inspect headerless test fragments, but they cannot
+  establish or match a live baseline.
+* Only the single lease element varies. Index must exceed 1. Timeout and
+  positive remaining lifetime are a pair, not independently guessed. Accept
+  1 through 8 whole seconds (allow 1000 ms error either way) or whole seconds
+  in milliseconds from 1000 through 8000 (20 ms error allowance). Reject
+  ambiguous small millisecond residuals, overlong values or missing fields.
+  The writer also checks the requested TTL, index, expiry and original deadline.
+  These are **qualification assumptions**, not measurements. Verify native
+  units, resolution, kernel rounding and time to effective installation on the
+  pinned system before enabling. Never compensate for a discrepancy by adding
+  time. Unexpected output is enforcement unknown and requires reconciliation.
+
+`tests/fixtures/closed.json` is a synthetic, separately constructed numeric
+listing for the documented dual-stack inventory, not a capture. It also names
+the test wiring. Run `cargo run --locked --offline --quiet --example guard-sim
+< tests/fixtures/closed.json` in the development shell. Expect `true`, or
+`false` after changing any selector. This operation only decodes stdin. It
+cannot invoke nft. Compare the synthetic dialect against actual listings,
+including empty, active and expiring sets, cgroup values, conntrack direction,
+ND and legitimate control traffic in the isolated lab. A difference blocks
+qualification, even if the two offline builds agree.

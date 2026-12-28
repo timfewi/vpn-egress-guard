@@ -10,6 +10,7 @@ use std::{
 };
 use vpn_egress_guard::domain::lease;
 use vpn_egress_guard::domain::machine::{Decision, Epoch, Machine, State, Ticket};
+use vpn_egress_guard::{domain::policy::Links, enforcement::readback, protocol::unique_json};
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -224,9 +225,35 @@ fn run(input: Input) -> Result<Value, ()> {
     })
 }
 
+fn readback_request(bytes: &[u8]) -> Option<bool> {
+    let mut request = unique_json(bytes).ok()?;
+    let fields = request.as_object_mut()?;
+    if fields.len() != 3 || !fields.get("links")?.is_object() {
+        return None;
+    }
+    let links: Links = serde_json::from_value(fields.remove("links")?).ok()?;
+    let image = serde_json::to_vec(fields.get("image")?).ok()?;
+    Some(readback::closed(&image, Some(&links)).is_ok())
+}
+
 fn main() -> ExitCode {
     let mut bytes = Vec::new();
-    if io::stdin().take(65537).read_to_end(&mut bytes).is_err() || bytes.len() > 65536 {
+    const LIMIT: usize = 512 * 1024;
+    if io::stdin()
+        .take(LIMIT as u64 + 1)
+        .read_to_end(&mut bytes)
+        .is_err()
+        || bytes.len() > LIMIT
+    {
+        return ExitCode::FAILURE;
+    }
+    // The first pass is only for routing. Never use a lossy Value to decide
+    // acceptance: reparse original bytes and reject duplicate nested fields.
+    if serde_json::from_slice::<Value>(&bytes).is_ok_and(|v| v["kind"] == "readback") {
+        println!("{}", readback_request(&bytes).unwrap_or(false));
+        return ExitCode::SUCCESS;
+    }
+    if bytes.len() > 65_536 {
         return ExitCode::FAILURE;
     }
     match serde_json::from_slice(&bytes).map_err(|_| ()).and_then(run) {

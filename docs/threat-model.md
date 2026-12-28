@@ -24,6 +24,15 @@ IP observation, authenticated transport, matching relay, both address families,
 resolver attribution and route agreement. Even consistent observations depend
 on the trustworthiness of those services and the TLS trust roots.
 
+IPv6 neighbour discovery is a packet-shape exception, **not** a kernel UID
+attestation. The output hook cannot reliably attribute socketless ND to a
+principal. The exception only admits solicitation or advertisement with code
+zero, hop limit 255 on the static uplink to link-local unicast or link-scoped
+multicast. Forbid untrusted `CAP_NET_RAW`, packet sockets, frame injection,
+privileged network helpers and raw socket delegation. Without that separation
+this host is unsupported. Validate valid ND and the negative cases on the
+actual kernel before relying on IPv6 or recovery.
+
 ## Failure envelope
 
 * Start closed **before** ordinary networking, including when policy is absent,

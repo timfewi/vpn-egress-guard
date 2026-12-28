@@ -19,6 +19,7 @@ SUITES = [
     "policy",
     "profile",
     "provider",
+    "readback",
     "regression",
     "render",
     "status",
@@ -76,6 +77,7 @@ rust_binary(
     ),
     compile_data = {
         "profile": ["examples/profile.example.toml"],
+        "readback": ["tests/fixtures/closed.json"],
         "lease": ["examples/evidence.json"],
         "regression": ["examples/evidence.json"],
         "policy": glob(["systemd/**"]),

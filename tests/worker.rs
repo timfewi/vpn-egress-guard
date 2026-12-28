@@ -9,7 +9,7 @@ use vpn_egress_guard::{
     domain::identity::{Observed, Path},
     domain::machine::{Epoch, Ticket},
     domain::policy::DNS4,
-    enforcement::nft,
+    enforcement::readback as nft,
     enforcement::worker::{Backend, Change, Entry, Writer},
     platform::files::CheckedFile,
     protocol::worker::{FAILED, Proof, Receipt, Request},

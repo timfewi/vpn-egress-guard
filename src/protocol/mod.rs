@@ -3,6 +3,7 @@ pub mod control;
 pub mod status;
 pub(crate) mod strict;
 pub mod worker;
+pub use strict::unique_json;
 
 /// A serde struct can also decode a positional sequence. Wire objects cannot.
 pub(crate) fn object<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, &'static str> {
