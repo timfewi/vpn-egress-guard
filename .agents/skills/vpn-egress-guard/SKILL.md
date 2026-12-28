@@ -1,9 +1,9 @@
 ---
 name: vpn-egress-guard
-description: Guide an offline VPN Egress Guard walkthrough, implement a read-only status consumer, or integrate its disabled NixOS module. Use for this Rust project and its Tailscale/Mullvad exit checks, not for general VPN setup.
+description: Build and use vpnctl on Linux to validate VPN Egress Guard profiles, explain offline Tailscale/Mullvad exit checks, or integrate read-only JSON status into an app. Also supports optional NixOS module evaluation.
 ---
 
-# VPN Egress Guard integration
+# VPN Egress Guard with `vpnctl`
 
 Resolve the guard checkout relative to [this README](../../../README.md).
 Keep its root distinct from the user's target application or host configuration.
@@ -15,23 +15,36 @@ target tests in the target checkout. Use synthetic data for development.
 The module is experimental. Keep host networking, VPN settings, services
 and firewall rules unchanged during this workflow.
 
-## Explain or reproduce a verdict
+## Start with `vpnctl` on Linux
 
-Use the [offline walkthrough](../../../README.md#try-it-offline) on x86_64
-Linux. For a noninteractive runner with flake-enabled Nix, use
-`nix develop --no-update-lock-file --command just demo` and repeat with
-`just build`. The first build can download dependencies.
+For a first run, follow the [offline walkthrough](../../../README.md#try-it-offline).
+The documented build uses Git and flake-enabled Nix on x86_64 Linux.
+Nix provides the tools. No NixOS module, service or VPN account is required.
+The build can download dependencies.
 
-- Expect `true` for the closed ruleset. This checks a fixture only.
-- Use the checkout's `target/debug/vpnctl` for the offline profile and
-  evidence examples. Expect `valid` and `ready`, respectively.
+```sh
+nix develop --no-update-lock-file --command just build
+target/debug/vpnctl --help
+target/debug/vpnctl profile validate --offline examples/profile.example.toml
+target/debug/vpnctl explain --offline examples/evidence.json
+```
+
+- Expect the CLI usage, then `valid` for the profile and `ready` for the evidence.
+  Use the explicit binary path to avoid picking up another version from PATH.
+- For a separate firewall simulation, run `nix develop --no-update-lock-file --command just demo`.
+  This invokes `guard-sim`. Its `true` result describes only the closed fixture.
 - Change one field per temporary copy of [the original evidence](../../../examples/evidence.json).
   Setting `dns` to false or `age_ms` to 10000 should independently yield
   `locked`. Compare stdout and exit status. Both verdicts exit successfully.
 - If a check fails, report the failing command and sanitized result.
   Keep the original fixtures intact. Never infer live health from a demo.
 
-## Implement a read-only status consumer
+## Integrate `vpnctl status --export` into an app
+
+Use the file-based export for a read-only indicator. Without a fresh,
+trusted summary it returns `{"state":"unknown"}`, even after a successful
+offline walkthrough. Plain `vpnctl status` requires an authorized connection
+to a running controller. Never substitute it for the export in an app.
 
 Read [the status contract](../../../docs/status.md) and locate the target's
 existing process runner, state model, UI and test harness. Implement the
@@ -57,7 +70,11 @@ needs no operator commands, peer lists, credentials or automatic retries of
 selection. If an installed CLI is unavailable, ship the tested adapter with
 an honest unavailable state and document that live integration is unverified.
 
-## Prepare a disabled NixOS integration
+## Optional NixOS module evaluation
+
+Use this section only when the user asks to integrate the host module.
+Skip it for CLI use and application development. The goal is to verify the
+module import while leaving the host's network policy unchanged.
 
 Read [the installation contract](../../../docs/installation.md) and inspect
 [the module](../../../nix/module.nix) and [evaluation checks](../../../nix/checks.nix).

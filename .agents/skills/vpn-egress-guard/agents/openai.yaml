@@ -1,4 +1,4 @@
 interface:
   display_name: "VPN Egress Guard"
-  short_description: "Test exit checks and integrate read-only VPN status"
-  default_prompt: "Use $vpn-egress-guard to run the offline examples and help me integrate a read-only status indicator with synthetic tests."
+  short_description: "Use vpnctl on Linux and integrate read-only VPN status"
+  default_prompt: "Use $vpn-egress-guard to build vpnctl on Linux and explain the sample exit checks offline."

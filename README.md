@@ -1,12 +1,17 @@
 # VPN Egress Guard
 
 [![Public checks](https://github.com/timfewi/vpn-egress-guard/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/timfewi/vpn-egress-guard/actions/workflows/ci.yml)
-[Start here](#try-it-offline) · [Use an agent](#work-with-a-coding-agent) · [Architecture](docs/architecture.md) · [Threat model](docs/threat-model.md) · [Contributing](CONTRIBUTING.md) · [PolyForm Noncommercial 1.0.0](#license)
+[Start here](#try-it-offline) · [vpnctl commands](#vpnctl-command-guide) · [Use an agent](#work-with-a-coding-agent) · [Architecture](docs/architecture.md) · [Threat model](docs/threat-model.md) · [Contributing](CONTRIBUTING.md) · [PolyForm Noncommercial 1.0.0](#license)
 
 How can you tell whether your traffic is leaving through the Mullvad exit
 you selected in Tailscale? VPN Egress Guard checks the exit identity, routes,
 public IPv4 and IPv6 addresses, and DNS. It uses nftables to limit outbound
 access to short periods while those checks agree.
+
+**Start with `vpnctl`**, the command-line tool for VPN Egress Guard. You can
+validate a profile and explore exit checks on x86_64 Linux without starting
+a service. This guide uses Nix to provide the build tools. You do not need
+NixOS for the walkthrough.
 
 > [!TIP]
 > **Try it without touching your network.**
@@ -14,9 +19,8 @@ access to short periods while those checks agree.
 
 ## Try it offline
 
-In this walkthrough you'll inspect a simulated firewall, read an exit
-verification result and see two ways the same exit can lose its `ready`
-verdict. All observations come from example files.
+You'll use `vpnctl` to see how DNS and time affect an exit check, then
+inspect a simulated firewall. All observations come from example files.
 
 ### 1. Open the development shell
 
@@ -34,24 +38,22 @@ The shell includes Rust, Bazel and `just`. Run the remaining commands from
 the repository root in this shell. If you already cloned the project, start
 with the `nix develop` command.
 
-### 2. Check the closed firewall policy
-
-```sh
-just demo
-```
-
-Look for **`true`** on the last line. The simulator compared a
-[synthetic nftables snapshot](tests/fixtures/closed.json) with the rules
-expected when ordinary application traffic is blocked. Your own firewall
-was never queried or changed.
-
-### 3. Read a successful exit check
-
-Build the command-line tool, validate the [example profile](examples/profile.example.toml)
-and examine the [sample observations](examples/evidence.json).
+### 2. Build and run `vpnctl`
 
 ```sh
 just build
+target/debug/vpnctl --help
+```
+
+The help output lists the available commands. Use `target/debug/vpnctl`
+throughout this guide so you run the binary you just built.
+
+### 3. Validate a profile and explain an exit check
+
+Pass the [example profile](examples/profile.example.toml) and the
+[sample observations](examples/evidence.json) to the two offline commands.
+
+```sh
 target/debug/vpnctl profile validate --offline examples/profile.example.toml
 target/debug/vpnctl explain --offline examples/evidence.json
 ```
@@ -87,7 +89,37 @@ even when the command exits with code zero. **An offline verdict cannot
 authorize traffic.** Even at 9,999 ms a live worker may have too little
 time left to apply and verify a grant safely.
 
+### 5. Check the closed firewall policy with `guard-sim`
+
+```sh
+just demo
+```
+
+Look for **`true`** on the last line. The simulator compared a
+[synthetic nftables snapshot](tests/fixtures/closed.json) with the rules
+expected when ordinary application traffic is blocked. Your own firewall
+was never queried or changed.
+
 Run `exit` to leave the shell when you're done.
+
+## vpnctl command guide
+
+The table uses `vpnctl` as shorthand for the executable. Only the first
+three rows are needed for the walkthrough.
+
+| Command | What it does | What it needs |
+| --- | --- | --- |
+| `vpnctl --help` | Lists command syntax. | The CLI alone |
+| `vpnctl profile validate --offline FILE` | Checks a TOML profile. | A local profile |
+| `vpnctl explain --offline FILE` | Prints `ready` or `locked` for supplied observations. | A local JSON file |
+| `vpnctl status --export` | Reads a redacted JSON summary without opening the control socket. | A fresh, trusted status file for a known state |
+| `vpnctl status` | Requests current health from the controller. | A running controller and observer or operator access |
+| `vpnctl list`, `select`, `verify`, `lock` | Lists candidates or controls the exit and its access policy. | A running controller and operator access |
+
+For an app or dashboard, use `vpnctl status --export`. If the summary is
+missing, stale or untrusted, the CLI prints `{"state":"unknown"}`. This is
+expected on a fresh checkout. The offline examples never populate that
+file. See the [status and permissions guide](docs/status.md) for details.
 
 ## Work with a coding agent
 
@@ -98,9 +130,9 @@ Give it access to the target project if you want it to edit another app.
 
 Start with one of these prompts.
 
-- **Learn the checks** — “Use $vpn-egress-guard to run the offline walkthrough and explain why both changed samples return locked.”
-- **Add a status indicator** — “Use $vpn-egress-guard to add a read-only VPN status indicator to my app. Test ready, locked and unknown with synthetic data.”
-- **Prepare a NixOS integration** — “Use $vpn-egress-guard to import the module in my NixOS configuration, keep it disabled and evaluate the result without switching.”
+- **Try vpnctl on Linux** — “Use $vpn-egress-guard to build vpnctl, validate the example profile and explain why both changed samples return locked.”
+- **Add a status indicator** — “Use $vpn-egress-guard to add a read-only status indicator using vpnctl status --export. Test ready, locked and unknown with synthetic data.”
+- **Optional for NixOS users** — “Use $vpn-egress-guard to import the module in my NixOS configuration, keep it disabled and evaluate the result without switching.”
 
 The skill keeps the walkthrough offline and separates development from
 host activation. No live credentials are needed.
