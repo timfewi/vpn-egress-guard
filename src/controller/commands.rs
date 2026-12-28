@@ -3,9 +3,12 @@ use crate::{
     controller::{
         Controller, INTENT, Result, UNAVAILABLE,
         goal::Goal,
+        journal::Journal,
         scheduler::{Admission, Gate},
     },
     domain::{
+        diagnosis::Reason,
+        machine::State,
         policy::OPERATOR,
         profile::{Choice, Intent, Mode},
     },
@@ -14,7 +17,9 @@ use crate::{
         control::{self, Permit},
         status,
     },
-    protocol::control::{Code, Command, Health, Node, Response, Role, SOCKET},
+    protocol::control::{
+        Code, Command, Details, Health, Node, Response, Role, Round, SOCKET, Selection,
+    },
     provider::{
         catalog::{self, Exit},
         local::SystemApi,
@@ -142,6 +147,7 @@ impl Controller {
             return Err(UNAVAILABLE);
         }
         self.close(true).await?;
+        self.journal.aim(&intent);
         let unchanged = match call {
             Some(call) => {
                 self.adopt(call, &intent)?;
@@ -189,6 +195,7 @@ impl Controller {
     /// An admitted lock outlives this process, even if its caller has gone.
     pub(super) fn release(&mut self) -> Result<()> {
         self.goal = None;
+        self.journal = Journal::held();
         let record = Path::new(INTENT);
         match self.profile.mode {
             Mode::Auto => status::save(record, &Choice::Locked),
@@ -206,6 +213,7 @@ impl Controller {
         }
         let intent = goal.intent().clone();
         if self.select(intent, None, None).await.is_err() {
+            self.journal.unavailable(boottime());
             return self.recover().await;
         }
         self.begin(None).await
@@ -224,6 +232,45 @@ impl Controller {
         .ok_or(UNAVAILABLE)?;
         Ok((Intent::Pinned(chosen.id.clone()), Some(chosen)))
     }
+    fn health(&self, now: u64) -> Health {
+        Health {
+            phase: self.machine.state(now),
+            lease_remaining_seconds: self.machine.deadline().unwrap_or(0).saturating_sub(now)
+                / 1000,
+        }
+    }
+    /// Read what is already known. This neither checks nor changes anything.
+    fn details(&self) -> Details {
+        let now = boottime();
+        let health = self.health(now);
+        let ready = health.phase == State::Ready;
+        let automatic = match (&self.goal, &self.intent) {
+            (Some(goal), _) => Some(goal.automatic()),
+            (None, Some(intent)) => Some(*intent == Intent::Auto),
+            (None, None) => None,
+        };
+        Details {
+            health,
+            mode: self.profile.mode,
+            selection: automatic.map(|automatic| {
+                if automatic {
+                    Selection::Automatic
+                } else {
+                    Selection::Pinned
+                }
+            }),
+            exit: self.journal.exit().map(Into::into),
+            round: self.journal.round().map(|(checks, finished)| Round {
+                checks,
+                age_seconds: now.saturating_sub(finished) / 1000,
+            }),
+            reason: self.journal.reason().filter(|_| !ready),
+            retry_seconds: self
+                .target()
+                .filter(|_| !ready)
+                .map(|target| target.saturating_sub(now).div_ceil(1000)),
+        }
+    }
     pub(super) async fn request(&mut self, call: Call) -> Result<()> {
         if !call.current() {
             if matches!(call.command, Command::Lock {}) {
@@ -235,23 +282,19 @@ impl Controller {
         match &call.command {
             Command::Status {} => {
                 self.audit().await?;
-                let now = boottime();
-                let health = Health {
-                    phase: self.machine.state(now),
-                    lease_remaining_seconds: self
-                        .machine
-                        .deadline()
-                        .unwrap_or(0)
-                        .saturating_sub(now)
-                        / 1000,
-                };
+                let health = self.health(boottime());
                 call.answer(Response::Health { health });
+            }
+            Command::Details {} => {
+                let details = self.details();
+                call.answer(Response::Details { details });
             }
             Command::List {} => match self.interlock.read(self.catalog.refresh(&SystemApi)).await {
                 Ok(candidates) if call.current() => {
                     call.answer(Response::Candidates { candidates })
                 }
                 _ => {
+                    self.journal.closed(Reason::Incomplete);
                     self.recover().await?;
                     call.refuse(Code::Unavailable);
                 }
@@ -275,6 +318,7 @@ impl Controller {
                 let configured = self.profile.intent();
                 let intent = self.goal.as_ref().map_or(configured, Goal::intent).clone();
                 if self.intent.is_none() && self.select(intent, None, Some(&call)).await.is_err() {
+                    self.journal.unavailable(boottime());
                     self.recover().await?;
                     call.refuse(Code::Unavailable);
                     return Ok(());
@@ -283,11 +327,13 @@ impl Controller {
             }
             Command::Select { node } => {
                 let Ok((intent, expected)) = self.resolve(node).await else {
+                    self.journal.unavailable(boottime());
                     self.recover().await?;
                     call.refuse(Code::InvalidRequest);
                     return Ok(());
                 };
                 if self.select(intent, expected, Some(&call)).await.is_err() {
+                    self.journal.unavailable(boottime());
                     self.recover().await?;
                     call.refuse(Code::Unavailable);
                     return Ok(());

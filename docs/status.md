@@ -10,6 +10,7 @@ bad frame has a nonzero exit status. Failure is not confirmation of closure.
 | Command | Operator (UID 39804 or root) | Observer (39803) | Research reader |
 | --- | --- | --- | --- |
 | `status` | yes | yes | no |
+| `details` (sent by `status`, `watch`, `list` and `select` in a terminal) | yes | no | no |
 | `list` | yes | no | no |
 | `select auto`, `select HANDLE`, `select NAME` | yes | no | no |
 | `verify`, `lock` | yes | no | no |
@@ -37,9 +38,51 @@ A lock request is `{"version":1,"command":{"command":"lock"}}`. Success is
 `{"result":"ok"}`. An `error` has a bounded code, for example `unauthorized`.
 Control `health` now contains only `phase` and `lease_remaining_seconds`.
 No peer, address, raw evidence, generation or active exit appears in health.
-Only an authorized operator can list current candidate names and handles.
+Only an authorized operator can list current candidate names and handles or
+read the active exit.
 Status may check enforcement and trigger closure on uncertainty but **never**
 causes renewal. Periodic verification runs independently of queries.
+
+## Details for operators
+
+An operator can already list and select exits, so `details` may name the
+current one. The reply contains:
+
+| Field | Meaning |
+| --- | --- |
+| `health` | The same two fields as `status` |
+| `mode` | `auto` or `manual` from the profile |
+| `selection` | `automatic`, `pinned` or null |
+| `exit` | Relay label of the latest sampled exit or null |
+| `round` | Age of the latest finished round and one result each for `path`, `exit`, `dns`, `ipv4` and `ipv6`: `passed`, `failed` or `unknown` |
+| `reason` | Why traffic is closed: `held`, `network_changed`, `enforcement`, `incomplete` or `{"failed":CHECK}`. Always null when ready |
+| `retry_seconds` | Time until the next automatic attempt or null |
+
+The request only reads what the controller already recorded. Unlike `status` it
+does not check enforcement, so its phase can be as old as the last regular audit.
+No decision uses these fields. They are neither evidence nor a grant.
+
+A round stops at its first failure to close without delay. The remaining
+results stay `unknown`, and a failed name lookup counts as a DNS failure.
+`held` means that nothing opens before `select` or `verify`: after a lock, after
+a manual start or because the saved choice is unreadable. Selecting another
+exit clears all earlier results.
+
+## Output formats
+
+| Output | Default | Format |
+| --- | --- | --- |
+| Readable view | In a terminal, or with `--human` | For people. Wording and layout can change |
+| Plain | Redirected output | One word for `status`, `ok` after a change, `HANDLE NAME` lines for `list` |
+| `--json` | Never | The reply of the requested command |
+
+`watch` and the search of `select` need a terminal. They restore it on `q`,
+Escape, Ctrl-C and termination. `watch` shows `UNKNOWN` when the controller does
+not answer within two seconds, instead of keeping the last state. The search
+sends the chosen name like `select NAME`. `list TEXT` filters on the client. If
+any name starts with the text, only those names match. Otherwise it finds
+names that contain it. Colors need a terminal and stay off with `NO_COLOR` or
+`TERM=dumb`.
 
 ## State and recovery
 

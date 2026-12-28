@@ -17,7 +17,8 @@ struct Schema {
 
 /// Whether the controller opens verified access by itself or only on request.
 /// Neither mode grants anything without a complete fresh verification.
-#[derive(PartialEq, Eq, Clone, Copy, Debug)]
+#[derive(PartialEq, Eq, Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Mode {
     Auto,
     Manual,

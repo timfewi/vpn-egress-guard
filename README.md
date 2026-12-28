@@ -113,8 +113,30 @@ three rows are needed for the walkthrough.
 | `vpnctl profile validate --offline FILE` | Checks a TOML profile. | A local profile |
 | `vpnctl explain --offline FILE` | Prints `ready` or `locked` for supplied observations. | A local JSON file |
 | `vpnctl status --export` | Reads a redacted JSON summary without opening the control socket. | A fresh, trusted status file for a known state |
-| `vpnctl status` | Requests current health from the controller. | A running controller and observer or operator access |
-| `vpnctl list`, `select`, `verify`, `lock` | Lists candidates or controls the exit and its access policy. | A running controller and operator access |
+| `vpnctl status` | Shows the exit, its checks and why traffic is blocked. Observers see only the state. | A running controller and observer or operator access |
+| `vpnctl watch` | Keeps the same view up to date until you press `q`. | A terminal, a running controller and observer or operator access |
+| `vpnctl list [TEXT]` | Lists exits, optionally only those that start with or contain the text. | A running controller and operator access |
+| `vpnctl select` | Opens a search. `select auto`, `select NAME` and `select HANDLE` skip it. | A terminal for the search, a running controller and operator access |
+| `vpnctl verify`, `lock` | Checks the current choice now, or blocks traffic until the next choice. | A running controller and operator access |
+
+While a check fails, the readable view names the cause and the next attempt:
+
+```text
+VPN  LOCKED
+
+  Traffic      Blocked
+  Exit         lake-9 (pinned)
+  Mode         Auto (reconnects by itself)
+
+  Checks       IPv4 OK     IPv6 --
+               DNS  FAIL   Exit OK
+  Last check   1s ago
+  Reason       DNS check failed
+  Next         Checking again in 2s
+```
+
+A round stops at its first failure. `--` marks a check that did not finish.
+Redirected output keeps its short form for scripts, and `--json` its schema.
 
 For an app or dashboard, use `vpnctl status --export`. If the summary is
 missing, stale or untrusted, the CLI prints `{"state":"unknown"}`. This is
@@ -191,8 +213,8 @@ Choose the profile by network configuration and recovery requirements.
 Run `just` to list the [development commands](CONTRIBUTING.md#development-shortcuts).
 Use `just check` for formatting, dependency pins and architecture checks.
 `just test` runs Cargo tests and `just bazel-test` runs the Bazel suites.
-`just ci` runs the [complete workflow](docs/ci.md), which compares 24 suites
-and 151 cases per runner.
+`just ci` runs the [complete workflow](docs/ci.md), which compares 25 suites
+and 166 cases per runner.
 
 | Goal | Start here |
 | --- | --- |

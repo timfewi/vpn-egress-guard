@@ -32,6 +32,10 @@ impl Goal {
     pub fn intent(&self) -> &Intent {
         &self.intent
     }
+    /// False for an operator's or the profile's pin.
+    pub fn automatic(&self) -> bool {
+        self.replaceable
+    }
     pub fn verified(&mut self) {
         self.rejected = 0;
     }

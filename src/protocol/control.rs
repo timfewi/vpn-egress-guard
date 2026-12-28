@@ -1,8 +1,10 @@
 //! The public v1 endpoint never accepts authority, policy, probe or grant data.
 use crate::domain::{
+    diagnosis::{Checks, Reason},
     identity::label,
     machine::State,
     policy::{OBSERVER, OPERATOR},
+    profile::Mode,
 };
 use serde::{Deserialize, Serialize};
 pub const SOCKET: &str = "/run/vpn-egress-guard/control.sock";
@@ -33,6 +35,7 @@ impl Role {
 #[serde(rename_all = "snake_case")]
 pub enum Operation {
     Status,
+    Details,
     List,
     Select,
     Verify,
@@ -43,7 +46,11 @@ pub fn authorize(role: Role, op: Operation) -> bool {
     use Operation::*;
     matches!(
         (role, op),
-        (Role::Observer, Status) | (Role::Operator, Status | List | Select | Verify | Lock)
+        (Role::Observer, Status)
+            | (
+                Role::Operator,
+                Status | Details | List | Select | Verify | Lock
+            )
     )
 }
 
@@ -57,6 +64,7 @@ pub struct Request {
 #[serde(deny_unknown_fields, tag = "command", rename_all = "snake_case")]
 pub enum Command {
     Status {},
+    Details {},
     List {},
     Lock {},
     Verify {},
@@ -73,6 +81,7 @@ impl Command {
     pub fn operation(&self) -> Operation {
         match self {
             Self::Status {} => Operation::Status,
+            Self::Details {} => Operation::Details,
             Self::List {} => Operation::List,
             Self::Lock {} => Operation::Lock,
             Self::Verify {} => Operation::Verify,
@@ -91,13 +100,13 @@ impl Command {
         }
     }
 }
+/// The relay label that selects an exit without its provider domain.
+pub fn relay(name: &str) -> &str {
+    name.strip_suffix(".mullvad.ts.net").unwrap_or(name)
+}
 fn safe_name(s: &str) -> bool {
     let normalized = s.strip_suffix('.').unwrap_or(s).to_ascii_lowercase();
-    label(
-        normalized
-            .strip_suffix(".mullvad.ts.net")
-            .unwrap_or(&normalized),
-    )
+    label(relay(&normalized))
 }
 
 #[derive(Serialize, Deserialize)]
@@ -105,6 +114,45 @@ fn safe_name(s: &str) -> bool {
 pub struct Health {
     pub phase: State,
     pub lease_remaining_seconds: u64,
+}
+impl Health {
+    fn valid(&self) -> bool {
+        self.lease_remaining_seconds <= 10
+            && (self.phase == State::Ready || self.lease_remaining_seconds == 0)
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Selection {
+    Automatic,
+    Pinned,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Round {
+    pub checks: Checks,
+    pub age_seconds: u64,
+}
+/// Operators can list and select exits, so they may also read the current one.
+/// Describes the latest finished round. Not evidence and not a grant.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Details {
+    pub health: Health,
+    pub mode: Mode,
+    pub selection: Option<Selection>,
+    pub exit: Option<String>,
+    pub round: Option<Round>,
+    pub reason: Option<Reason>,
+    pub retry_seconds: Option<u64>,
+}
+impl Details {
+    fn valid(&self) -> bool {
+        let ready = self.health.phase == State::Ready;
+        self.health.valid()
+            && self.exit.as_deref().is_none_or(label)
+            && !(ready && (self.reason.is_some() || self.retry_seconds.is_some()))
+    }
 }
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -123,17 +171,15 @@ pub enum Response {
     Error { code: Code },
     Candidates { candidates: Vec<Listing> },
     Health { health: Health },
+    Details { details: Details },
 }
 impl Response {
     pub(crate) fn matches(&self, op: Operation) -> bool {
         match self {
             Self::Error { .. } => true,
             Self::Ok {} => matches!(op, Operation::Lock | Operation::Verify | Operation::Select),
-            Self::Health { health } => {
-                op == Operation::Status
-                    && health.lease_remaining_seconds <= 10
-                    && (health.phase == State::Ready || health.lease_remaining_seconds == 0)
-            }
+            Self::Health { health } => op == Operation::Status && health.valid(),
+            Self::Details { details } => op == Operation::Details && details.valid(),
             Self::Candidates { candidates } => {
                 op == Operation::List
                     && candidates.len() <= 1024

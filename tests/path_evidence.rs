@@ -337,7 +337,7 @@ impl vpn_egress_guard::provider::probe::Web for Transition {
 }
 #[tokio::test]
 async fn valid_but_different_paths_or_identities_cannot_straddle_a_probe() {
-    use vpn_egress_guard::provider::{inspect, snapshot};
+    use vpn_egress_guard::provider::{inspect, snapshot, trace::Trace};
     for change in ["none", "resolver", "recreate", "rekey", "stale"] {
         let fixture = Transition {
             kernel: std::sync::Mutex::new(host()),
@@ -346,7 +346,8 @@ async fn valid_but_different_paths_or_identities_cannot_straddle_a_probe() {
             ),
         };
         let intent = Intent::Pinned("peer".into());
-        let before = snapshot(&fixture, &fixture, &intent).await.unwrap();
+        let trace = Trace::default();
+        let before = snapshot(&fixture, &fixture, &intent, &trace).await.unwrap();
         match change {
             "resolver" => fixture.kernel.lock().unwrap().resolver = "fd7a:115c:a1e0::53",
             "recreate" => fixture.kernel.lock().unwrap().data["links"][2]["ifindex"] = json!(9),
@@ -357,7 +358,7 @@ async fn valid_but_different_paths_or_identities_cannot_straddle_a_probe() {
             "stale" => fixture.report.lock().unwrap()["ExitNodeStatus"]["Online"] = json!(false),
             _ => (),
         }
-        let accepted = inspect(&fixture, &fixture, &intent, &fixture, &before)
+        let accepted = inspect(&fixture, &fixture, &intent, &fixture, &before, &trace)
             .await
             .is_ok_and(|(after, facts)| after == before && facts.evidence(1, 1, 100).agrees());
         assert_eq!(accepted, change == "none", "{change}");

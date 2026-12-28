@@ -29,13 +29,13 @@ names identify the former sibling modules.
 
 | Former module(s) | Current owner | Permitted internal dependencies |
 | --- | --- | --- |
-| `address`, `lease`, `machine`, `policy`, profile parser, stamp and path values | [domain](../src/domain/mod.rs) | none. Session IDs, observations and time arrive as data. |
+| `address`, `lease`, `machine`, `policy`, profile parser, stamp and path values | [domain](../src/domain/mod.rs) | none. Session IDs, observations and time arrive as data. `diagnosis` describes results for display. |
 | `control` schemas, `strict`, listing, status record and private worker messages | [protocol](../src/protocol/mod.rs) | domain. No peers, files or live effects. |
-| `files`, profile loader, `process`, `routes`, `watch`, `wire`, clock, socket authentication, status storage | [platform](../src/platform/mod.rs) | domain and protocol. Two separate sockets, checked descriptors and bounded process I/O. |
-| `catalog`, `local`, `probe`, `tls`, `provider` | [provider](../src/provider/mod.rs) | lower three. Owns provider I/O and paired observations, never a firewall handle. |
+| `files`, profile loader, `process`, `routes`, `watch`, `wire`, clock, socket authentication, status storage | [platform](../src/platform/mod.rs) | domain and protocol. Two separate sockets, checked descriptors and bounded process I/O. `terminal` owns single-key input and restores the previous mode. |
+| `catalog`, `local`, `probe`, `tls`, `provider` | [provider](../src/provider/mod.rs) | lower three. Owns provider I/O and paired observations, never a firewall handle. `trace` records single results without changing them. |
 | `worker`, `nft`, `render`, privileged half of `writer_service` | [enforcement](../src/enforcement/mod.rs) | lower three. Only its private service can connect the generic writer to Linux. |
-| `daemon`, controller half of `writer_service` | [controller](../src/controller/mod.rs) | lower three and provider. `commands` accepts calls, `goal` holds what auto mode reopens, `verification` owns probes, `worker_client` speaks typed private messages. |
-| `cli`, offline helpers and status reader | [client](../src/client/mod.rs) | lower three. No private socket, privileged adapter or provider. |
+| `daemon`, controller half of `writer_service` | [controller](../src/controller/mod.rs) | lower three and provider. `commands` accepts calls, `goal` holds what auto mode reopens, `journal` keeps the operator's view and is never read for a decision, `verification` owns probes, `worker_client` speaks typed private messages. |
+| `cli`, offline helpers and status reader | [client](../src/client/mod.rs) | lower three. No private socket, privileged adapter or provider. `view` and `picker` are pure, `live` talks to the controller. |
 
 The public test surface includes data, pure renderers and traits for synthetic
 peers, paths and in-memory transactions. Only `service::{guard,worker}` can

@@ -1,5 +1,5 @@
 {
-  "checksum": "533ca7b79cf5117569c05b24af2ae75ce9d42e98e8dc15f8615efc6c272ad1c0",
+  "checksum": "ebeb280da68197db906ede623717e2e59830221b06cdc2929b0da2b182d791ab",
   "crates": {
     "android_system_properties 0.1.7": {
       "name": "android_system_properties",
@@ -5781,7 +5781,9 @@
             "fs",
             "net",
             "process",
+            "pty",
             "std",
+            "termios",
             "time"
           ],
           "selects": {}

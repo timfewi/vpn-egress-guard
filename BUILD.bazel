@@ -33,6 +33,7 @@ SUITES = [
     "tls",
     "transitions",
     "transport_dispatch",
+    "views",
     "watch",
     "worker",
 ]
@@ -107,6 +108,7 @@ NFT_EXAMPLES = [
         "path_evidence": ["tests/fixtures/topology.json"],
         "lease": ["examples/evidence.json"],
         "regression": ["examples/evidence.json"],
+        "views": ["examples/evidence.json"],
         "policy": glob(["systemd/**"]),
     }.get(suite, []),
     crate_root = "tests/" + suite + ".rs",
@@ -116,6 +118,7 @@ NFT_EXAMPLES = [
         "lease",
         "profile",
         "regression",
+        "views",
     ] else [],
     edition = "2024",
     proc_macro_deps = all_crate_deps(

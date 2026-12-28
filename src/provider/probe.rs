@@ -1,7 +1,7 @@
 //! All destinations are fixed service names or scoped provider challenges.
 use crate::{
-    domain::{address::unicast, identity::label},
-    provider::tls,
+    domain::{address::unicast, diagnosis::Check, identity::label},
+    provider::{tls, trace::Trace},
 };
 use serde::Deserialize;
 use std::{
@@ -16,6 +16,8 @@ const CHECK: &str = "am.i.mullvad.net";
 const ECHO: &str = "api64.ipify.org";
 const LIMIT: usize = 16 * 1024;
 const FAILED: &str = "incomplete observations";
+/// Separate from other failures only to name the cause for the operator.
+pub const LOOKUP: &str = "name lookup failed";
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub enum Family {
@@ -75,7 +77,7 @@ impl Web for Https {
         // destinations and pin this exact address while retaining TLS SNI.
         let mut candidates = tokio::net::lookup_host((host, 443))
             .await
-            .map_err(|_| FAILED)?
+            .map_err(|_| LOOKUP)?
             .take(33)
             .collect::<Vec<_>>();
         if candidates.len() > 32
@@ -217,14 +219,15 @@ pub(crate) struct Readings {
     pub v4: Vec<IpAddr>,
     pub v6: Vec<IpAddr>,
 }
-pub(crate) async fn collect(web: &impl Web) -> Result<Readings, &'static str> {
+pub(crate) async fn collect(web: &impl Web, trace: &Trace) -> Result<Readings, &'static str> {
     timeout(Duration::from_millis(2700), async {
         let ((relay, v4), (cross_check, v6), resolver) = tokio::try_join!(
-            addresses(web, Family::V4),
-            addresses(web, Family::V6),
-            attribution(web)
+            trace.watch(Check::Ipv4, addresses(web, Family::V4)),
+            trace.watch(Check::Ipv6, addresses(web, Family::V6)),
+            trace.watch(Check::Dns, attribution(web))
         )?;
         if relay != cross_check {
+            trace.note(Check::Exit, false);
             return Err(FAILED);
         }
         Ok(Readings {

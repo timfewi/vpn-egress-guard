@@ -1,26 +1,52 @@
 use crate::{
-    client::{offline, status},
+    client::{live, offline, picker, status, view},
     domain::{machine::State, policy::CONTROLLER},
-    platform::{clock::boottime, control, status::boot},
+    platform::{clock::boottime, control, status::boot, terminal},
     protocol::{
-        control::{Command, Node, Response, SOCKET},
+        control::{Command, Node, Response, SOCKET, relay},
         status::EXPORT,
     },
 };
-use std::path::Path;
+use std::{io::IsTerminal, path::Path};
 
-const USAGE:&str="vpnctl [--json | --human] [--socket ABSOLUTE_PATH] status | list | select auto|HANDLE|NAME | verify | lock
-vpnctl status --export
-vpnctl profile validate --offline FILE
-vpnctl explain --offline FILE
+const USAGE: &str = "Check and choose the VPN exit that traffic may use.
 
+Usage: vpnctl [--json | --human] [--socket ABSOLUTE_PATH] COMMAND
+
+  status                    Show the exit, its checks and why traffic is blocked
+  watch                     Keep that view up to date, q to quit
+  list [TEXT]               List exits that start with TEXT or contain it
+  select                    Search for an exit and select it
+  select auto|HANDLE|NAME   Select an exit directly
+  verify                    Check the current choice now
+  lock                      Block traffic until the next select or verify
+
+Without a running service:
+
+  status --export
+  profile validate --offline FILE
+  explain --offline FILE
+
+A terminal shows the readable view and redirected output one short line.
+--json and --human choose the format, NO_COLOR=1 turns colors off.
+
+A check that shows -- did not finish because another one failed first.
 An offline verdict is not a traffic grant. Status never renews a grant.";
-const INVALID: &str = "invalid arguments";
+const INVALID: &str = "invalid arguments, see vpnctl --help";
+
+#[derive(Clone, Copy, PartialEq)]
+enum Format {
+    Json,
+    /// One word or plain lines, for scripts.
+    Plain,
+    Human,
+}
 
 fn command(args: &[&str]) -> Result<Command, &'static str> {
     Ok(match args {
         ["status"] => Command::Status {},
         ["list"] => Command::List {},
+        ["list", text] if picker::searchable(text) => Command::List {},
         ["verify"] => Command::Verify {},
         ["lock"] => Command::Lock {},
         ["select", name] => Command::Select {
@@ -35,6 +61,7 @@ fn command(args: &[&str]) -> Result<Command, &'static str> {
         _ => return Err(INVALID),
     })
 }
+
 fn print_response(response: Response, json: bool) -> Result<(), &'static str> {
     if json {
         println!(
@@ -43,7 +70,7 @@ fn print_response(response: Response, json: bool) -> Result<(), &'static str> {
         );
     }
     match response {
-        Response::Error { .. } => return Err("request denied or unavailable"),
+        Response::Error { code } => return Err(live::refusal(code)),
         _ if json => (),
         Response::Ok {} => println!("ok"),
         Response::Candidates { candidates } => {
@@ -57,8 +84,69 @@ fn print_response(response: Response, json: bool) -> Result<(), &'static str> {
                 .as_str()
                 .ok_or("invalid state")?
         ),
+        Response::Details { .. } => return Err("invalid response"),
     }
     Ok(())
+}
+
+/// Replies for scripts. Their shape is part of the interface.
+async fn answer(path: &Path, args: &[&str], json: bool) -> Result<(), &'static str> {
+    let mut response = control::call(path, command(args)?).await?;
+    if let (["list", text], Response::Candidates { candidates }) = (args, &mut response) {
+        let kept: Vec<_> = picker::search(candidates, |item| relay(&item.name), text)
+            .into_iter()
+            .map(|item| item.handle)
+            .collect();
+        candidates.retain(|item| kept.contains(&item.handle));
+    }
+    print_response(response, json)
+}
+
+/// Views for people. A changed or refused choice ends with the current state.
+async fn converse(path: &Path, args: &[&str]) -> Result<(), &'static str> {
+    let style = view::Style {
+        color: terminal::color(),
+    };
+    let picked;
+    let command = match args {
+        ["status"] => {
+            print!("{}", live::overview(path, style).await?);
+            return Ok(());
+        }
+        ["list", text @ ..] => {
+            command(args)?;
+            let mut exits = live::exits(path).await?;
+            exits.sort_by(|a, b| a.name.cmp(&b.name));
+            let text = text.first().copied().unwrap_or_default();
+            let found = picker::search(&exits, |item| relay(&item.name), text);
+            let active = live::active(path).await;
+            print!(
+                "{}",
+                view::exits(&found, exits.len(), active.as_deref(), style)
+            );
+            return Ok(());
+        }
+        ["select"] => {
+            let Some(name) = live::pick(path, style).await? else {
+                println!("Nothing changed");
+                return Ok(());
+            };
+            picked = name;
+            command(&["select", &picked])?
+        }
+        _ => command(args)?,
+    };
+    if let ["select", ..] | ["verify"] = args {
+        println!("Checking, this can take a few seconds");
+    }
+    let response = live::interruptible(control::call(path, command)).await?;
+    if let Ok(text) = live::overview(path, style).await {
+        print!("\n{text}");
+    }
+    match response {
+        Response::Error { code } => Err(live::refusal(code)),
+        _ => Ok(()),
+    }
 }
 
 pub fn run(args: &[String]) -> Result<(), &'static str> {
@@ -94,23 +182,38 @@ pub fn run(args: &[String]) -> Result<(), &'static str> {
         _ => (),
     }
     let mut socket = None;
-    let mut json = None;
+    let mut format = None;
     let mut positional = Vec::new();
     let mut iter = words.into_iter();
     while let Some(word) = iter.next() {
         match word {
             "--socket" if socket.is_none() => socket = Some(iter.next().ok_or(INVALID)?),
-            "--json" | "--human" if json.is_none() => json = Some(word == "--json"),
+            "--json" if format.is_none() => format = Some(Format::Json),
+            "--human" if format.is_none() => format = Some(Format::Human),
             other if other.starts_with('-') => return Err(INVALID),
             other => positional.push(other),
         }
     }
-    let cmd = command(&positional)?;
     let path = Path::new(socket.unwrap_or(SOCKET));
-    let response = tokio::runtime::Builder::new_current_thread()
+    let format = format.unwrap_or(if std::io::stdout().is_terminal() {
+        Format::Human
+    } else {
+        Format::Plain
+    });
+    tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|_| "runtime unavailable")?
-        .block_on(control::call(path, cmd))?;
-    print_response(response, json.unwrap_or(false))
+        .block_on(async {
+            match (&positional[..], format) {
+                (["watch"], Format::Human | Format::Plain) => {
+                    let style = view::Style {
+                        color: terminal::color(),
+                    };
+                    live::watch(path, style).await
+                }
+                (args, Format::Human) => converse(path, args).await,
+                (args, format) => answer(path, args, format == Format::Json).await,
+            }
+        })
 }

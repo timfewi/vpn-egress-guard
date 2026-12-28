@@ -21,6 +21,9 @@ and `python3 -IB ci/architecture.py` inside the locked shell. Keep effect
 constructors private. Give synthetic suites typed data, never a production
 flag for bypassing peer checks or replacing a live writer.
 
+Work on a branch and open a pull request. A repository ruleset rejects direct
+pushes to `main`, including for administrators.
+
 ## Tested development environment
 
 The x86_64 Linux path used flake-enabled Nix 2.35.6, Bazel 8.7.0,
