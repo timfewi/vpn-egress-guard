@@ -197,9 +197,9 @@ def changes(exp, monitor):
 def inactive():
     adapter.require(Path('/run/lab-wire').is_file())
     for name in (
-        'vpn-controller.socket',
-        'vpn-controller.service',
-        'vpn-controller-worker.service',
+        'vpn-egress-guard.socket',
+        'vpn-egress-guard.service',
+        'vpn-egress-guard-worker.service',
     ):
         state = subprocess.check_output(
             ['systemctl', 'show', '-p', 'ActiveState', '--value', name], text=True, timeout=2
@@ -215,7 +215,7 @@ def environment():
     # Compare running system paths, not package names from the environment.
     tools = {
         name: str(Path('/run/current-system/sw/bin', name).resolve(strict=True))
-        for name in ('nft', 'sshd', 'systemctl', 'vpn-controller-guard')
+        for name in ('nft', 'sshd', 'systemctl', 'vpn-egress-guard-init')
     }
     tools['kernel'] = os.uname().release
     adapter.exact(tools, adapter.decode(Path('/etc/lab/tools.json').read_bytes()))
@@ -259,8 +259,8 @@ def initialize(links):
                 '--property=NoNewPrivileges=yes',
                 '--property=CapabilityBoundingSet=CAP_NET_ADMIN',
                 '--property=TemporaryFileSystem=/run/credentials',
-                f'--property=BindReadOnlyPaths={directory}:/run/credentials/vpn-controller-guard.service',
-                '/run/current-system/sw/bin/vpn-controller-guard',
+                f'--property=BindReadOnlyPaths={directory}:/run/credentials/vpn-egress-guard-init.service',
+                '/run/current-system/sw/bin/vpn-egress-guard-init',
                 'initialize',
             ],
             timeout=10,

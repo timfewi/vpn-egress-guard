@@ -61,6 +61,7 @@ pub fn admitted<S: Eq, P: Eq>(
 /// Prepared locally. Never accepted as a controller assertion.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Binding {
+    pub gateway: std::net::Ipv4Addr,
     pub index: u32,
     pub events: Uuid,
 }
@@ -140,6 +141,7 @@ struct Prepared {
 impl Prepared {
     fn binding(self) -> Binding {
         Binding {
+            gateway: self.proof.path.gateway4,
             index: self.proof.path.index,
             events: self.events,
         }

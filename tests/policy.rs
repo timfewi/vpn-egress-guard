@@ -3,11 +3,11 @@ use vpn_egress_guard::{
     protocol::control::{Operation, Role, authorize},
 };
 
-const BASE: &str = include_str!("../systemd/vpn-controller-base.service");
-const GUARD: &str = include_str!("../systemd/vpn-controller-guard.service");
-const WORK: &str = include_str!("../systemd/vpn-controller-worker.service");
-const DAEMON: &str = include_str!("../systemd/vpn-controller.service");
-const SOCKET: &str = include_str!("../systemd/vpn-controller.socket");
+const BASE: &str = include_str!("../systemd/vpn-egress-guard-base.service");
+const GUARD: &str = include_str!("../systemd/vpn-egress-guard-init.service");
+const WORK: &str = include_str!("../systemd/vpn-egress-guard-worker.service");
+const DAEMON: &str = include_str!("../systemd/vpn-egress-guard.service");
+const SOCKET: &str = include_str!("../systemd/vpn-egress-guard.socket");
 fn directive<'a>(unit: &'a str, key: &str) -> &'a str {
     let mut matched = unit
         .lines()
@@ -29,13 +29,13 @@ fn no_guard_no_network_and_never_grant_on_boot() {
         assert!(includes(unit, "Before", "network-pre.target"));
         assert_eq!(
             directive(unit, "ExecStop"),
-            "/run/current-system/sw/bin/vpn-controller-guard close"
+            "/run/current-system/sw/bin/vpn-egress-guard-init close"
         );
     }
     assert_eq!(directive(BASE, "ExecStart"), directive(BASE, "ExecStop"));
     assert!(!BASE.contains("Credential"));
-    assert!(directive(GUARD, "ExecStart").ends_with("guard initialize"));
-    assert!(includes(GUARD, "Requires", "vpn-controller-base.service"));
+    assert!(directive(GUARD, "ExecStart").ends_with("/vpn-egress-guard-init initialize"));
+    assert!(includes(GUARD, "Requires", "vpn-egress-guard-base.service"));
     for unit in [
         include_str!("../systemd/tailscaled.service.d/egress.conf"),
         include_str!("../systemd/sshd.service.d/egress.conf"),
@@ -44,8 +44,8 @@ fn no_guard_no_network_and_never_grant_on_boot() {
         SOCKET,
         DAEMON,
     ] {
-        assert!(includes(unit, "After", "vpn-controller-guard.service"));
-        assert!(includes(unit, "Requires", "vpn-controller-guard.service"));
+        assert!(includes(unit, "After", "vpn-egress-guard-init.service"));
+        assert!(includes(unit, "Requires", "vpn-egress-guard-init.service"));
     }
 }
 #[test]
@@ -60,8 +60,12 @@ fn capability_and_socket_boundaries_do_not_overlap() {
     }
     assert_eq!(directive(DAEMON, "CapabilityBoundingSet"), "");
     assert_eq!(directive(DAEMON, "AmbientCapabilities"), "");
-    assert!(includes(DAEMON, "BindsTo", "vpn-controller-worker.service"));
-    assert!(includes(DAEMON, "After", "vpn-controller-worker.service"));
+    assert!(includes(
+        DAEMON,
+        "BindsTo",
+        "vpn-egress-guard-worker.service"
+    ));
+    assert!(includes(DAEMON, "After", "vpn-egress-guard-worker.service"));
     assert_ne!(directive(DAEMON, "User"), directive(WORK, "User"));
     assert_eq!(directive(WORK, "RuntimeDirectoryMode"), "0750");
     assert_eq!(directive(SOCKET, "SocketMode"), "0660");

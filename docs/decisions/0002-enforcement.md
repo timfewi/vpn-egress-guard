@@ -1,6 +1,6 @@
 # 0002: Separate tunnel control from short-lived firewall grants
 
-**Decision.** Delegate tunnel operation to Tailscale. Before ordinary networking or profile loading, the guard installs and reads back default drop for output and forwarding. It cannot grant access. A writer lock excludes the guard while the private `vpn-controllerd --network-worker` process owns runtime changes. Fence that worker before final guard closure. A busy lock is not proof of closure.
+**Decision.** Delegate tunnel operation to Tailscale. Before ordinary networking or profile loading, the guard installs and reads back default drop for output and forwarding. It cannot grant access. A writer lock excludes the guard while the private `vpn-egress-guard-daemon --network-worker` process owns runtime changes. Fence that worker before final guard closure. A busy lock is not proof of closure.
 
 The controller handles client requests, Tailscale LocalAPI preferences and external verification without `CAP_NET_ADMIN`. Only the isolated controller account should receive tunnel operator access. It remains trusted for provider evidence. The worker has `CAP_NET_ADMIN` but accepts only typed operations from the authenticated controller, not HTTP, shell commands or supplied rules. It independently checks the enabled profile, session, generation, attempt and path. Selection changes require confirmed closure first.
 

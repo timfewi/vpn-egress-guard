@@ -189,12 +189,14 @@ pub(super) fn routes(
     target: IpAddr,
     internet: Lookup,
     dns: Lookup,
+    dhcp: bool,
 ) -> Result<IpAddr> {
     let v6 = target.is_ipv6();
     let source = internet.source;
     require(source == dns.source && source.is_ipv6() == v6)?;
     let resolver: IpAddr = if v6 { DNS6.into() } else { DNS4.into() };
     let mut managed_dns = false;
+    let mut captured_lan = None;
     let mut link_prefixes = BTreeSet::new();
     let mut link_hosts = BTreeSet::new();
     let mut link_addresses = BTreeSet::new();
@@ -203,6 +205,7 @@ pub(super) fn routes(
     let mut loop_broadcast = false;
     let mut seen = BTreeSet::new();
     let mut gateway = None;
+    let mut dhcp_source = None;
     let mut managed = false;
     let mut local = BTreeSet::new();
     let mut connected = vec![];
@@ -216,7 +219,18 @@ pub(super) fn routes(
                 "flags", "pref",
             ],
         )?;
-        common(row)?;
+        let dhcp_route = dhcp
+            && !v6
+            && row["dev"] == UPLINK
+            && row["dst"] == "default"
+            && row["protocol"] == "dhcp";
+        if dhcp_route {
+            let mut plain = row.clone();
+            plain.as_object_mut().ok_or(BAD)?.remove("protocol");
+            common(&plain)?;
+        } else {
+            common(row)?;
+        }
         require(v6 || row.get("pref").is_none())?;
         let id = if row.get("table").is_some() {
             table(row)?
@@ -244,8 +258,11 @@ pub(super) fn routes(
                 (254, UPLINK)
                     if gateway.is_none()
                         && optional(row, "scope", &["global"])
-                        && row["protocol"] == "static"
-                        && pref.is_none() =>
+                        && (if dhcp {
+                            dhcp_route
+                        } else {
+                            row["protocol"] == "static" && pref.is_none()
+                        }) =>
                 {
                     let gw = ip(&row["gateway"], v6)?;
                     require(
@@ -255,6 +272,7 @@ pub(super) fn routes(
                             && !mesh(gw)
                             && (!v6 || link_host(gw)),
                     )?;
+                    dhcp_source = pref;
                     gateway = Some(gw);
                 }
                 _ => return Err(BAD),
@@ -266,6 +284,21 @@ pub(super) fn routes(
         let host = bits == if v6 { 128 } else { 32 };
         require(seen.insert((id, dev, addr, bits)) && !addr.is_unspecified())?;
         match (id, dev) {
+            (52, TUNNEL)
+                if dhcp
+                    && unicast
+                    && pref.is_none()
+                    && optional(row, "scope", &["link", "global"])
+                    && (if v6 {
+                        dst == "fe80::/64"
+                    } else {
+                        bits == 24 && matches!(addr,IpAddr::V4(ip) if ip.is_private())
+                    }) =>
+            {
+                if !v6 {
+                    require(captured_lan.replace(dst).is_none())?;
+                }
+            }
             (52, TUNNEL) => {
                 require(
                     unicast
@@ -300,6 +333,14 @@ pub(super) fn routes(
                     connected.push((format!("{addr}/{bits}"), pref));
                 }
             }
+            (254, TUNNEL)
+                if dhcp
+                    && v6
+                    && host
+                    && addr == source
+                    && unicast
+                    && pref.is_none()
+                    && row["protocol"] == "kernel" => {}
             (254, TUNNEL)
                 if v6
                     && dst == "fe80::/64"
@@ -380,9 +421,27 @@ pub(super) fn routes(
             _ => return Err(BAD),
         }
     }
+    // IPv4-only DHCP underlay. Both tunnel families still need full proofs.
+    // The unspecified gateway is a sentinel, never a forwarding destination.
+    if dhcp && v6 {
+        let both = BTreeSet::from([TUNNEL, UPLINK]);
+        require(
+            gateway.is_none()
+                && physical.is_none()
+                && connected.is_empty()
+                && local == BTreeSet::from(["lo", TUNNEL])
+                && managed
+                && managed_dns
+                && link_prefixes == both
+                && link_hosts == both
+                && multicast == both,
+        )?;
+        return Ok(std::net::Ipv6Addr::UNSPECIFIED.into());
+    }
     let gw = gateway.ok_or(BAD)?;
     let physical = physical.ok_or(BAD)?;
     // A public sentinel owned locally would hit priority 0 instead of 52.
+    require(dhcp_source.is_none_or(|a| a == physical))?;
     require(physical != target && physical != gw && gw != target)?;
     require(managed && managed_dns && local.len() == 3 && connected.len() == 1)?;
     if v6 {
@@ -403,6 +462,7 @@ pub(super) fn routes(
         )?;
     }
     let (range, pref) = &connected[0];
+    require(captured_lan.is_none_or(|dst| dst == range))?;
     for (addr, src) in broadcasts {
         require(
             contains(range, addr)
@@ -457,4 +517,98 @@ pub(super) fn lookup(row: &Value, dst: IpAddr, uid: u32) -> Result<Lookup> {
     let source = ip(&row["prefsrc"], dst.is_ipv6())?;
     require(mesh(source) && source != DNS4 && source != DNS6)?;
     Ok(Lookup { source, metric })
+}
+
+/// Adapt only the selected DHCP vocabulary. Reject both an alias collision
+/// and extra policy rules before sharing the static profile's route proof.
+pub(super) fn normalize_dhcp(
+    rows: &mut Vec<Value>,
+    query: super::routes::Query,
+    dhcp: crate::domain::policy::DhcpProfile,
+) -> Result<()> {
+    use super::routes::Query;
+    use serde_json::json;
+    require(dhcp.valid())?;
+    match query {
+        Query::Rules(false) => {
+            require(
+                rows.get(1)
+                    == Some(
+                        &json!({"priority":5100,"src":"all","dst":dhcp.router,"table":"main","suppress_prefixlen":0}),
+                    ),
+            )?;
+            rows.remove(1);
+        }
+        Query::Link => {
+            for row in rows {
+                require(row["ifname"] != UPLINK)?;
+                if row["ifname"] == dhcp.interface {
+                    row["ifname"] = json!(UPLINK);
+                }
+                // Only cosmetic, queue and hardware metadata. Never discard a
+                // master, alternate link type, routing namespace or tunnel owner.
+                let obj = row.as_object_mut().ok_or(BAD)?;
+                for k in [
+                    "address",
+                    "broadcast",
+                    "allmulti",
+                    "altnames",
+                    "gro_ipv4_max_size",
+                    "gro_max_size",
+                    "group",
+                    "gso_ipv4_max_size",
+                    "gso_max_segs",
+                    "gso_max_size",
+                    "inet6_addr_gen_mode",
+                    "linkmode",
+                    "max_mtu",
+                    "min_mtu",
+                    "mtu",
+                    "netns-immutable",
+                    "num_rx_queues",
+                    "num_tx_queues",
+                    "parentbus",
+                    "parentdev",
+                    "permaddr",
+                    "qdisc",
+                    "tso_max_segs",
+                    "tso_max_size",
+                    "txqlen",
+                ] {
+                    obj.remove(k);
+                }
+                require(obj.remove("promiscuity").is_none_or(|v| v == 0))?;
+                if row["ifname"] == TUNNEL {
+                    let info = row["linkinfo"]["info_data"].as_object_mut().ok_or(BAD)?;
+                    for k in [
+                        "multi_queue",
+                        "numdisabled",
+                        "numqueues",
+                        "persist",
+                        "pi",
+                        "vnet_hdr",
+                    ] {
+                        info.remove(k);
+                    }
+                }
+            }
+        }
+        Query::Table(v6) => {
+            if !v6
+                && let Some(i) = rows.iter().position(|r| {
+                    r == &json!({"type":"throw","dst":"127.0.0.0/8","table":"52","flags":[]})
+                })
+            {
+                rows.remove(i);
+            }
+            for row in rows {
+                require(row["dev"] != UPLINK)?;
+                if row["dev"] == dhcp.interface {
+                    row["dev"] = json!(UPLINK);
+                }
+            }
+        }
+        _ => (),
+    }
+    Ok(())
 }

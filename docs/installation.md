@@ -11,7 +11,7 @@ tunnel state, credentials or approval records into this tree or a Nix expression
 From the reviewed, clean checkout and its pinned development shell:
 
 ```sh
-bazel build --lockfile_mode=error --nofetch -c opt //:vpnctl //:vpn-controllerd //:vpn-controller-guard //:release_bundle
+bazel build --lockfile_mode=error --nofetch -c opt //:vpnctl //:vpn-egress-guard-daemon //:vpn-egress-guard-init //:release_bundle
 out=$(bazel info --lockfile_mode=error -c opt bazel-bin)
 python3 -IB ci/check-bundle.py "$out"
 python3 -IB ci/artifacts.py "$out/release.tar"
@@ -74,7 +74,7 @@ against the independent inventory. A bad payload cannot build a generation.
 ## Projection and boot
 
 Only an isolated, reviewed system may explicitly supply `archive` and `review`
-under `services.vpnController` and opt into `enable`, `qualifiedHost` and
+under `services.vpnEgressGuard` and opt into `enable`, `qualifiedHost` and
 `independentRecovery`. The last two are separate human assertions, not a
 signature, runtime grant or evidence check. The option fixture uses a non-tar
 input and cannot realize a system. Evaluation checks disabled, explicit,
@@ -82,10 +82,10 @@ conflicting owner, removed ordering, missing attestations and identity drift.
 
 | Role | Source to effective command or dependency |
 | --- | --- |
-| Base and guard | `units.nix` reads the exact hashed fragments. It projects ExecStart and ExecStop onto `$staged/bin/vpn-controller-guard` with `close`, `initialize` and final `close` unchanged. The unconditional base has no input preflight. |
+| Base and guard | `units.nix` reads the exact hashed fragments. It projects ExecStart and ExecStop onto `$staged/bin/vpn-egress-guard-init` with `close`, `initialize` and final `close` unchanged. The unconditional base has no input preflight. |
 | Producers | Guard needs the base, both reserved slices, matching links credential and bootstrap file. networkd, sshd and tailscaled require and follow guard. The latter rechecks the bootstrap digest and has a private resolver bind. |
-| Worker | `$staged/bin/vpn-controllerd --network-worker`, UID 39802, CAP_NET_ADMIN only, protected credential rechecked, private socket and exclusive fence, no Internet address families. |
-| Controller | `$staged/bin/vpn-controllerd`, UID 39801, no capabilities, bound to worker and tailscaled. Verify regular profile and resolver digests before start. Pin their identities for this session. Missing profile must not prevent early closure or SSH recovery. |
+| Worker | `$staged/bin/vpn-egress-guard-daemon --network-worker`, UID 39802, CAP_NET_ADMIN only, protected credential rechecked, private socket and exclusive fence, no Internet address families. |
+| Controller | `$staged/bin/vpn-egress-guard-daemon`, UID 39801, no capabilities, bound to worker and tailscaled. Verify regular profile and resolver digests before start. Pin their identities for this session. Missing profile must not prevent early closure or SSH recovery. |
 | CLI and helpers | `$staged/bin/vpnctl` and both services enter the system path. A system build check rejects shadowed programs, `nft` or `ip`. Runtime helpers use fixed `/run/current-system/sw/bin/` paths. All support outputs enter `system.extraDependencies`. |
 
 Require static networkd `uplink0` with explicit `DHCP = "no"`,
@@ -98,3 +98,59 @@ protect an unreviewed first start. Do not switch a running generation, mutate
 wiring during startup or allow automatic policy replacement. Rehearse a cold
 transition under independent isolation with [the recovery procedure](recovery.md).
 Kernel, service, resolver, credentials and packet behavior remain unqualified.
+
+## Experimental DHCP evaluation
+
+The static contract above is the default. The separate
+`services.vpnEgressGuard.dhcp` option changes only the host wiring when the
+service is enabled. All archive, review, qualification and recovery gates
+still apply. Use [matching profile and links data](profile.md#experimental-dhcp-wiring).
+Use a single module to manage the guard services, socket and executables.
+
+* Support one NetworkManager device named in the private profile, IPv4 DHCP on a /24,
+  link-local IPv6, loopback and `tailscale0`. Both exit families and both
+  resolver routes remain mandatory. Additional devices, physical IPv6 default
+  routes and unsupported route shapes fail the path check. Verify the effect
+  of guest bridges and container interfaces before deployment.
+* NetworkManager follows the early guard and router policy rule. Only its
+  root slice gets UDP 68 to 67 for broadcast and the configured router.
+  Other DHCP servers may require rebinding by broadcast. Check packet sockets
+  separately in an isolated lab. Disable NetworkManager DNS management,
+  resolved and resolvconf. Provision the reviewed regular resolver file with
+  one tunnel nameserver. Keep Tailscale DNS enabled. Only the transport slice
+  can reach Mullvad upstream DNS at `10.64.0.1` and `fc00:bbbb:bbbb:bb01::1`
+  through the tunnel. Verify bootstrap DNS separately.
+* Retain the NixOS inbound firewall and a separate nftables table for guard
+  output and forwarding. Reject global ruleset flushes and raw rulesets.
+  Set `services.vpnEgressGuard.reviewedInputTable` in the host configuration
+  only if a separate input table is required. Review every rendered table and reload operation. Table names alone do
+  not establish isolation. Never share ownership of `inet vpn_guard`.
+* The router unit reads the reviewed links credential at start. It saves
+  the validated address in a root-only runtime directory to remove the
+  exact rule on stop, when credentials may be unavailable. Rule 5100 ignores
+  the main default route. A separate timed key in the same transaction
+  permits one UID to contact the configured on-link gateway over TCP ports
+  80, 443 and 8080. Switching to a different gateway clears this key. An
+  address cannot authenticate a router. A different network may reuse it.
+* Use an independent local console. OpenSSH must be off. The sleep target
+  requires a service that stops the socket, controller and worker and
+  confirms total drop before suspend. In DHCP mode systemd signals the
+  worker first so an in-flight close can finish. The remaining process
+  group is killed on timeout or worker exit. On resume the service requests a
+  fresh start. Hibernation stays disabled. Qualify boot, failure to close,
+  wake, a failed restart, network changes, expiry and cold rollback under isolation.
+
+Run the following checks separately. The kernel test creates disposable
+user and network namespaces with dummy interfaces and substitute cgroups.
+The optional route probe reads host iproute2 JSON with a synthetic resolver
+and event clock. Set `GUARD_TEST_INTERFACE` and `GUARD_TEST_ROUTER` locally to the reviewed
+interface name and IPv4 address. Keep both out of source control.
+
+```sh
+nix eval --offline --no-update-lock-file --raw .#checks.x86_64-linux.dhcp.drvPath
+cargo test --locked --features dhcp-probes --test render dhcp_kernel -- --ignored
+cargo test --locked --features dhcp-probes --test native_routes dhcp_route_vocabulary -- --ignored
+```
+
+These checks do not qualify a host, prove DNS attribution, exercise a real
+network change or demonstrate a successful sleep cycle.

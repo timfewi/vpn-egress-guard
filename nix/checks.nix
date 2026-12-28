@@ -30,22 +30,40 @@ let
   opt = artifacts.package fixture;
   off = evaluate { };
   on = evaluate synthetic;
+  dhcpSettings = (
+    lib.recursiveUpdate (removeAttrs synthetic [ "systemd" ]) {
+      services.vpnEgressGuard.dhcp = true;
+      networking.firewall.enable = true;
+      networking.nftables.enable = true;
+      services.openssh.enable = false;
+      networking.useNetworkd = false;
+      networking.networkmanager.enable = true;
+    }
+  );
+  dhcpHost = evaluate dhcpSettings;
+  unsafeDhcp = evaluate (
+    lib.recursiveUpdate dhcpSettings {
+      networking.nftables.flushRuleset = true;
+      systemd.targets.sleep.requires = lib.mkForce [ ];
+      systemd.services.NetworkManager.serviceConfig.Slice = lib.mkForce "system.slice";
+    }
+  );
   modified = attrs: evaluate (lib.recursiveUpdate synthetic attrs);
   bad = modified {
     networking.firewall.enable = true;
-    services.vpnController = {
+    services.vpnEgressGuard = {
       qualifiedHost = false;
       independentRecovery = false;
     };
     systemd.services.tailscaled.requires = lib.mkForce [ ];
   };
-  wrong = modified { services.vpnController.review.sha256 = fixture.review.members.SHA256SUMS; };
+  wrong = modified { services.vpnEgressGuard.review.sha256 = fixture.review.members.SHA256SUMS; };
   changed = attrs: !(artifacts.valid (lib.recursiveUpdate fixture { review = attrs; }));
   violations = c: map (v: v.message) (builtins.filter (v: !v.assertion) c.assertions);
   units = on.systemd.services;
-  guard = units.vpn-controller-guard;
-  writer = units.vpn-controller-worker;
-  controller = units.vpn-controller;
+  guard = units.vpn-egress-guard-init;
+  writer = units.vpn-egress-guard-worker;
+  controller = units.vpn-egress-guard;
   named = name: builtins.elem name;
   proof =
     label: verified:
@@ -54,35 +72,52 @@ let
 in
 {
   disabled = proof "disabled" (
-    !off.services.vpnController.enable
-    && !off.services.vpnController.qualifiedHost
-    && !(off.systemd.services ? vpn-controller-guard)
-    && !(off.systemd.services ? vpn-controller)
-    && !(off.systemd.sockets ? vpn-controller)
-    && !(off.users.users ? vpncontroller)
+    !off.services.vpnEgressGuard.enable
+    && !off.services.vpnEgressGuard.qualifiedHost
+    && !(off.systemd.services ? vpn-egress-guard-init)
+    && !(off.systemd.services ? vpn-egress-guard)
+    && !(off.systemd.sockets ? vpn-egress-guard)
+    && !(off.users.users ? vpnegress)
     && !(off.users.groups ? vpnwriter)
     && !(off.systemd.slices ? vpntransport)
-    && off.services.vpnController.archive == null
-    && off.services.vpnController.review == { }
-    && !off.services.vpnController.independentRecovery
+    && off.services.vpnEgressGuard.archive == null
+    && off.services.vpnEgressGuard.review == { }
+    && !off.services.vpnEgressGuard.independentRecovery
+  );
+  dhcp = proof "dhcp" (
+    lib.assertMsg (violations dhcpHost == [ ]) (builtins.toJSON (violations dhcpHost))
+    && dhcpHost.systemd.services.NetworkManager.serviceConfig.Slice == "vpnmanager.slice"
+    && named "vpn-egress-guard-init.service" dhcpHost.systemd.services.NetworkManager.requires
+    && named "vpn-egress-guard-router.service" dhcpHost.systemd.services.NetworkManager.requires
+    && dhcpHost.systemd.services.vpn-egress-guard-router.serviceConfig.RuntimeDirectoryMode == "0700"
+    && dhcpHost.systemd.services.vpn-egress-guard-worker.serviceConfig.KillMode == "mixed"
+    && named "vpn-egress-guard-sleep.service" dhcpHost.systemd.targets.sleep.requires
+    && named "vpn-egress-guard-worker.service" dhcpHost.systemd.services.vpn-egress-guard-sleep.conflicts
+    && dhcpHost.networking.networkmanager.dns == "none"
+    && dhcpHost.systemd.sleep.settings.Sleep.AllowSuspend
+    && !dhcpHost.services.openssh.enable
+    && named "--accept-dns=true" dhcpHost.services.tailscale.extraSetFlags
+    && named "vpnEgressGuard: conflicting firewall owner" (violations unsafeDhcp)
+    && named "vpnEgressGuard: mandatory suspend fence missing" (violations unsafeDhcp)
+    && named "vpnEgressGuard: service fencing or producer ordering changed" (violations unsafeDhcp)
   );
   enabled = proof "enabled" (
     lib.assertMsg (violations on == [ ]) (builtins.toJSON (violations on))
     && opt.drvPath != package.drvPath
     && named opt on.environment.systemPackages
-    && controller.serviceConfig.ExecStart == "${opt}/bin/vpn-controllerd"
-    && writer.serviceConfig.ExecStart == "${opt}/bin/vpn-controllerd --network-worker"
-    && guard.serviceConfig.ExecStart == "${opt}/bin/vpn-controller-guard initialize"
-    && guard.serviceConfig.ExecStop == "${opt}/bin/vpn-controller-guard close"
-    && units.vpn-controller-base.serviceConfig.ExecStart == guard.serviceConfig.ExecStop
-    && !(units.vpn-controller-base.serviceConfig ? ExecStartPre)
+    && controller.serviceConfig.ExecStart == "${opt}/bin/vpn-egress-guard-daemon"
+    && writer.serviceConfig.ExecStart == "${opt}/bin/vpn-egress-guard-daemon --network-worker"
+    && guard.serviceConfig.ExecStart == "${opt}/bin/vpn-egress-guard-init initialize"
+    && guard.serviceConfig.ExecStop == "${opt}/bin/vpn-egress-guard-init close"
+    && units.vpn-egress-guard-base.serviceConfig.ExecStart == guard.serviceConfig.ExecStop
+    && !(units.vpn-egress-guard-base.serviceConfig ? ExecStartPre)
     && writer.serviceConfig ? ExecStartPre
     && controller.serviceConfig ? ExecStartPre
-    && on.users.users.vpncontroller.uid == 39801
+    && on.users.users.vpnegress.uid == 39801
     && on.users.users.vpnguard.uid == 39802
     && on.users.users.vpnobserver.uid == 39803
     && on.users.users.vpnoperator.uid == 39804
-    && controller.serviceConfig.User == "vpncontroller"
+    && controller.serviceConfig.User == "vpnegress"
     && controller.serviceConfig.CapabilityBoundingSet == ""
     && controller.serviceConfig.AmbientCapabilities == ""
     && controller.serviceConfig.StateDirectoryMode == "0700"
@@ -95,16 +130,16 @@ in
     && guard.serviceConfig.Type == "oneshot"
     && guard.unitConfig.DefaultDependencies == "no"
     && named "network-pre.target" guard.before
-    && named "vpn-controller-base.service" guard.requires
-    && named "vpn-controller-worker.service" controller.bindsTo
-    && named "vpn-controller-worker.service" controller.after
-    && named "vpn-controller-guard.service" writer.after
+    && named "vpn-egress-guard-base.service" guard.requires
+    && named "vpn-egress-guard-worker.service" controller.bindsTo
+    && named "vpn-egress-guard-worker.service" controller.after
+    && named "vpn-egress-guard-init.service" writer.after
     &&
       lib.all
         (
           name:
-          named "vpn-controller-guard.service" units.${name}.requires
-          && named "vpn-controller-guard.service" units.${name}.after
+          named "vpn-egress-guard-init.service" units.${name}.requires
+          && named "vpn-egress-guard-init.service" units.${name}.after
         )
         [
           "tailscaled"
@@ -113,25 +148,25 @@ in
         ]
     && units.tailscaled.serviceConfig.Slice == "vpntransport.slice"
     && units.sshd.serviceConfig.Slice == "vpnrecovery.slice"
-    && on.systemd.sockets.vpn-controller.socketConfig.SocketMode == "0660"
-    && on.systemd.sockets.vpn-controller.socketConfig.SocketGroup == "vpncontrol"
+    && on.systemd.sockets.vpn-egress-guard.socketConfig.SocketMode == "0660"
+    && on.systemd.sockets.vpn-egress-guard.socketConfig.SocketGroup == "vpncontrol"
     && !on.systemd.sleep.settings.Sleep.AllowSuspend
-    && lib.hasInfix "--network-worker" on.systemd.units."vpn-controller-worker.service".text
+    && lib.hasInfix "--network-worker" on.systemd.units."vpn-egress-guard-worker.service".text
     &&
-      lib.hasInfix "vpn-controller-guard initialize"
-        on.systemd.units."vpn-controller-guard.service".text
+      lib.hasInfix "vpn-egress-guard-init initialize"
+        on.systemd.units."vpn-egress-guard-init.service".text
   );
   rejected = proof "rejected" (
-    named "vpnController: conflicting firewall owner" (violations bad)
-    && named "vpnController: independent qualification required" (violations bad)
-    && named "vpnController: independent recovery required" (violations bad)
-    && named "vpnController: service fencing or producer ordering changed" (violations bad)
-    && named "vpnController: missing or mismatched review inputs" (violations wrong)
+    named "vpnEgressGuard: conflicting firewall owner" (violations bad)
+    && named "vpnEgressGuard: independent qualification required" (violations bad)
+    && named "vpnEgressGuard: independent recovery required" (violations bad)
+    && named "vpnEgressGuard: service fencing or producer ordering changed" (violations bad)
+    && named "vpnEgressGuard: missing or mismatched review inputs" (violations wrong)
     && !(artifacts.valid {
       archive = null;
       review = { };
     })
-    && changed { members."systemd/vpn-controller.service" = fixture.review.sha256; }
+    && changed { members."systemd/vpn-egress-guard.service" = fixture.review.sha256; }
     && changed { members."extra" = fixture.review.sha256; }
     && changed { helpers.nftables = "unreviewed"; }
     && changed { integration."module.nix" = fixture.review.sha256; }

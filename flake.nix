@@ -51,7 +51,7 @@
     {
       packages.${system}.default = pkgs.callPackage ./nix/package.nix { };
       nixosModules.default = import ./nix/module.nix;
-      nixosModules.vpnController = self.nixosModules.default;
+      nixosModules.vpnEgressGuard = self.nixosModules.default;
       # The test driver is never a dependency of normal checks or packages.
       qualification.${system} = lab.evaluation;
       lib.${system} = { inherit (lab) labPolicy mkQualification; };
@@ -110,7 +110,6 @@
         CARGO_BAZEL_GENERATOR_SHA256 = "10ce0abf68766b184cfa36b736022b31dbb5bd653d1154942fb02ab96ca77b97";
         shellHook = ''
           export CC="${stdenv.cc}/bin/cc" CXX="${stdenv.cc}/bin/c++"
-          export XDG_CACHE_HOME="$PWD/target/tool-cache"
         '';
       };
     };

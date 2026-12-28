@@ -30,7 +30,7 @@ git rev-parse HEAD 'HEAD^{tree}'
 nix develop --no-update-lock-file --command bash ci/check.sh
 ```
 
-Require clean status, 24 matching integration suites and 135 named passes per
+Require clean status, 24 matching integration suites and 141 named passes per
 runner, no skips, the offline examples, and a checked unsigned archive. Stop
 on any mismatch. After preparation, to repeat individual checks **offline**
 enter `nix develop --offline --no-update-lock-file` and run:
@@ -41,7 +41,7 @@ cargo test --locked --offline --all-targets
 bazel test --lockfile_mode=error --nofetch --nocache_test_results //:fast_tests
 cargo run --locked --offline --quiet --example guard-sim < tests/fixtures/closed.json
 cargo run --locked --offline --quiet --example guard-sim < tests/fixtures/path.json
-bazel build --lockfile_mode=error --nofetch -c opt //:vpnctl //:vpn-controllerd //:vpn-controller-guard //:release_bundle
+bazel build --lockfile_mode=error --nofetch -c opt //:vpnctl //:vpn-egress-guard-daemon //:vpn-egress-guard-init //:release_bundle
 out=$(bazel info --lockfile_mode=error --nofetch -c opt bazel-bin)
 python3 -IB ci/check-bundle.py "$out"
 python3 -IB ci/artifacts.py "$out/release.tar"
@@ -100,7 +100,7 @@ A local rebuild or two copies from one cache are not independent builds.
    on the protected report. A nonzero exit blocks consideration. Zero only means
    consistent. Authenticate the receipts, dates and [manual checklist](qualification.md#manual-sign-off-all-outstanding).
    No activation hook consumes this result. Only a separate owner decision may
-   allow a cold installation using `services.vpnController.archive` and `review`.
+   allow a cold installation using `services.vpnEgressGuard.archive` and `review`.
    The default is off. Neither `qualifiedHost` nor `independentRecovery` can
    substitute for a rehearsal. Never test a change by switching a live host.
 
@@ -113,8 +113,8 @@ already running, reviewed system use the default socket, never a CLI override.
 ```sh
 vpnctl status --export
 systemctl show -p ActiveState -p SubState -p MainPID -p Requires -p After \
-  vpn-controller-base.service vpn-controller-guard.service vpn-controller-worker.service \
-  vpn-controller.socket vpn-controller.service systemd-networkd.service tailscaled.service sshd.service
+  vpn-egress-guard-base.service vpn-egress-guard-init.service vpn-egress-guard-worker.service \
+  vpn-egress-guard.socket vpn-egress-guard.service systemd-networkd.service tailscaled.service sshd.service
 vpnctl --json status
 ```
 
@@ -152,7 +152,7 @@ vpnctl --json status
    credentials, resolver, bootstrap, links and profile with their review hashes.
    Missing or untested fallback means **no upgrade**.
 2. Request `vpnctl lock` as the operator. Require `ok`, fresh `locked`, the
-   correct empty-lease readback, absence of `/var/lib/vpn-controller/intent.json`
+   correct empty-lease readback, absence of `/var/lib/vpn-egress-guard/intent.json`
    and packet confirmation. An interrupted or failed lock is not success.
    Maintain external isolation. Stop socket activation and the controller,
    then the worker and its children, confirming exclusive writer release

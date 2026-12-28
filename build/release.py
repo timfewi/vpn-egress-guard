@@ -10,7 +10,7 @@ import tarfile
 import tomllib
 
 
-PROGRAMS = {'vpnctl', 'vpn-controllerd', 'vpn-controller-guard'}
+PROGRAMS = {'vpnctl', 'vpn-egress-guard-daemon', 'vpn-egress-guard-init'}
 ROOT = 'SPDXRef-Guard'
 UNKNOWN = 'NOASSERTION'
 

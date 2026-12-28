@@ -8,7 +8,7 @@ bootstrap is substantial. Verify `bazel --version` against `.bazelversion`.
 No wrapper replaces the version response. Use Git-tracked inputs only.
 
 ```sh
-bazel build --lockfile_mode=error //:vpnctl //:vpn-controllerd //:vpn-controller-guard
+bazel build --lockfile_mode=error //:vpnctl //:vpn-egress-guard-daemon //:vpn-egress-guard-init
 bazel query --lockfile_mode=error 'tests(//:fast_tests)'
 bazel test --lockfile_mode=error --nocache_test_results //:fast_tests
 cargo build --locked --bins

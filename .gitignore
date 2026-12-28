@@ -2,3 +2,15 @@
 /bazel-*
 /.direnv/
 /result
+
+# Local deployment inputs and evidence must stay outside the checkout.
+.env
+.env.local
+profile.toml
+links.json
+bootstrap.conf
+resolv.conf
+review.json
+release.tar
+*.pcap
+*.pcapng

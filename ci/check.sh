@@ -6,7 +6,7 @@ unset CARGO_BAZEL_REPIN REPIN
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 lock=--lockfile_mode=error
-programs=(//:vpnctl //:vpn-controllerd //:vpn-controller-guard //:guard-sim)
+programs=(//:vpnctl //:vpn-egress-guard-daemon //:vpn-egress-guard-init //:guard-sim)
 
 nix flake check --no-update-lock-file
 cargo fmt --all -- --check

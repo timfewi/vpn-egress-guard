@@ -2,7 +2,7 @@
 Description=Early unconditional egress guard
 DefaultDependencies=no
 After=local-fs.target
-Before=sysinit.target network-pre.target vpn-controller-guard.service shutdown.target
+Before=sysinit.target network-pre.target vpn-egress-guard-init.service shutdown.target
 Conflicts=shutdown.target
 RefuseManualStop=yes
 
@@ -10,8 +10,8 @@ RefuseManualStop=yes
 Type=oneshot
 User=root
 RemainAfterExit=yes
-ExecStart=/run/current-system/sw/bin/vpn-controller-guard close
-ExecStop=/run/current-system/sw/bin/vpn-controller-guard close
+ExecStart=/run/current-system/sw/bin/vpn-egress-guard-init close
+ExecStop=/run/current-system/sw/bin/vpn-egress-guard-init close
 UMask=0022
 CapabilityBoundingSet=CAP_NET_ADMIN
 NoNewPrivileges=yes

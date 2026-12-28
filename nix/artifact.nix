@@ -19,8 +19,8 @@ let
   );
   binaryNames = [
     "vpnctl"
-    "vpn-controllerd"
-    "vpn-controller-guard"
+    "vpn-egress-guard-daemon"
+    "vpn-egress-guard-init"
   ];
   generated = [
     "SHA256SUMS"
@@ -86,7 +86,7 @@ let
   package =
     args@{ archive, review }:
     if !(valid args) then
-      throw "vpnController: missing or mismatched review inputs"
+      throw "vpnEgressGuard: missing or mismatched review inputs"
     else
       pkgs.runCommand "vpn-egress-guard-opt-${builtins.substring 0 12 review.sha256}"
         {

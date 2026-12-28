@@ -206,7 +206,11 @@ async fn ambiguous_completion_is_followed_by_serial_reconciliation() {
             [
                 Change::Close,
                 Change::Install {
-                    binding: Binding { index: 5, events },
+                    binding: Binding {
+                        index: 5,
+                        events,
+                        gateway: b.sample.path.gateway4
+                    },
                     ttl_ms: 6000
                 },
                 Change::Close

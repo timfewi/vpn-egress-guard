@@ -1,5 +1,5 @@
 {
-  "checksum": "9b14a336efb40ec198e22638772aba8651be576a68ac42fa7a5ca89c633df75b",
+  "checksum": "533ca7b79cf5117569c05b24af2ae75ce9d42e98e8dc15f8615efc6c272ad1c0",
   "crates": {
     "android_system_properties 0.1.7": {
       "name": "android_system_properties",

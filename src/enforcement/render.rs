@@ -1,7 +1,7 @@
 //! Inert single-batch descriptions. Rendering does not authorize or apply changes.
 use crate::domain::address::{ALLOW6, DENY4, DENY6};
 use crate::domain::policy::{
-    CONTROLLER, Flow, Handshake, Link, Links, Principal, Rule, TUNNEL, Target, UPLINK, rules,
+    CONTROLLER, Flow, Handshake, Link, Links, Principal, Rule, TUNNEL, Target, rules,
 };
 use std::fmt::Write;
 
@@ -12,18 +12,22 @@ const CLOSED: &str = "add table inet vpn_guard\n\
     add chain inet vpn_guard forward { type filter hook forward priority 10; policy drop; }\n\
     add set inet vpn_guard lease { type iface_index; flags timeout; }\n";
 
-fn identity(row: Rule) -> String {
+fn identity(row: Rule, links: &Links) -> String {
     let name = match row.link {
         Link::Local => "lo",
-        Link::Physical => UPLINK,
+        Link::Physical => links.uplink(),
         Link::Tunnel => TUNNEL,
     };
     let mut text = format!("meta oifname \"{name}\"");
-    if row.leased {
+    if row.leased && row.link == Link::Tunnel {
         text.push_str(" meta oif @lease");
     }
     match row.who {
         Principal::Any => {}
+        Principal::Manager => {
+            text.push_str(" meta skuid 0 socket cgroupv2 level 1 \"vpnmanager.slice\"")
+        }
+        Principal::Router(uid) => write!(text, " meta skuid {uid}").unwrap(),
         Principal::Verifier => write!(text, " meta skuid {CONTROLLER}").unwrap(),
         Principal::Transport => {
             text.push_str(" meta skuid 0 socket cgroupv2 level 1 \"vpntransport.slice\"")
@@ -51,7 +55,14 @@ fn service(row: Rule) -> String {
             write!(text, "!= {{ {} }}", denied.join(", ")).unwrap();
         }
     }
+    if let Principal::Router(_) = row.who {
+        let Target::Exact(ip) = row.target else {
+            unreachable!()
+        };
+        write!(text, " ip daddr @router rt ip nexthop {ip}").unwrap();
+    }
     match row.flow {
+        Flow::Dhcp => text.push_str(" udp sport 68 udp dport 67"),
         Flow::Tcp(port) => write!(text, " tcp dport {port}").unwrap(),
         Flow::Udp(port) => write!(text, " udp dport {port}").unwrap(),
         Flow::SshReply => text.push_str(" tcp sport 22 ct direction reply ct state established"),
@@ -92,24 +103,24 @@ pub fn base(links: Option<&Links>) -> Result<String, &'static str> {
         if !links.valid() {
             return Err("invalid links");
         }
+        if links.dhcp.is_some() {
+            batch.push_str("add set inet vpn_guard router { type ipv4_addr; flags timeout; }\n");
+        }
         let mut dispatched = false;
         for (i, row) in rules(links).into_iter().enumerate() {
-            let chain = if row.who == Principal::Transport {
+            let chain = if row.who == Principal::Transport && row.link == Link::Physical {
                 // Only these rows have an identical, unleased entry guard.
-                if row.link != Link::Physical
-                    || row.leased
-                    || !matches!(row.target, Target::Exact(_))
-                {
+                if row.leased || !matches!(row.target, Target::Exact(_)) {
                     return Err("invalid transport rule");
                 }
                 if !dispatched {
                     batch.push_str("add chain inet vpn_guard transport\n");
-                    writeln!(batch, "add rule inet vpn_guard output {} jump transport comment \"guard-transport\"", identity(row)).unwrap();
+                    writeln!(batch, "add rule inet vpn_guard output {} jump transport comment \"guard-transport\"", identity(row, links)).unwrap();
                     dispatched = true;
                 }
                 String::from("transport")
             } else {
-                format!("output {}", identity(row))
+                format!("output {}", identity(row, links))
             };
             writeln!(
                 batch,
@@ -118,7 +129,35 @@ pub fn base(links: Option<&Links>) -> Result<String, &'static str> {
             )
             .unwrap();
         }
-        handshakes(&mut batch, links);
+        if links.dhcp.is_none() {
+            handshakes(&mut batch, links);
+        }
+    }
+    Ok(batch)
+}
+
+/// Both keys use the same transaction, lifetime and close path.
+pub fn grant_for(
+    links: &Links,
+    index: u32,
+    gateway: std::net::Ipv4Addr,
+    ttl_ms: u64,
+) -> Result<String, &'static str> {
+    if !links.valid() {
+        return Err("invalid links");
+    }
+    let mut batch = grant(index, ttl_ms)?;
+    if let Some(dhcp) = &links.dhcp {
+        batch.push_str("flush set inet vpn_guard router\n");
+        if gateway == dhcp.router {
+            writeln!(
+                batch,
+                "add element inet vpn_guard router {{ {} timeout {}s }}",
+                dhcp.router,
+                ttl_ms / 1000
+            )
+            .unwrap();
+        }
     }
     Ok(batch)
 }

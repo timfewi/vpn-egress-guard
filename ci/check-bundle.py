@@ -86,7 +86,7 @@ def inventory(data):
 
 def main(root):
     archive = root / 'release.tar'
-    expected = {f'bin/{p}': root / p for p in ('vpn-controllerd', 'vpn-controller-guard', 'vpnctl')}
+    expected = {f'bin/{p}': root / p for p in ('vpn-egress-guard-daemon', 'vpn-egress-guard-init', 'vpnctl')}
     expected['policy/profile.example.toml'] = Path('examples/profile.example.toml')
     tracks = (
         subprocess.check_output(['git', 'ls-files', '-z', '--', 'systemd/']).decode().split('\0')

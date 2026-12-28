@@ -141,3 +141,23 @@ fn validator_ignores_home_and_redacts_values() {
     fs::write(input.as_path(), EXAMPLE).unwrap();
     assert_eq!(call().stdout, b"valid\n");
 }
+
+#[test]
+fn dhcp_wiring_is_optional_and_bounded() {
+    let parse =
+        |s: &str| Profile::parse(format!("{EXAMPLE}\n[dhcp]\ninterface='net0'\n{s}\n").as_bytes());
+    assert!(Profile::parse(EXAMPLE.as_bytes()).unwrap().dhcp.is_none());
+    let profile = parse("router='192.168.42.1'\nuser=1000").unwrap();
+    assert!(profile.enabled_intent().is_err());
+    assert_eq!(profile.dhcp.unwrap().user, 1000);
+    for invalid in [
+        "router='8.8.8.8'\nuser=1000",
+        "router='192.168.42.255'\nuser=1000",
+        "router='192.168.42.1'\nuser=39801",
+        "router='192.168.42.1'\nuser=0",
+        "router='192.168.42.1'\nuser=1000\nports=[22]",
+        "user=1000",
+    ] {
+        assert!(parse(invalid).is_err());
+    }
+}

@@ -3,10 +3,13 @@ use std::{path::PathBuf, process::Command};
 fn programs() -> [(&'static str, PathBuf); 3] {
     [
         ("vpnctl", env!("CARGO_BIN_EXE_vpnctl")),
-        ("vpn-controllerd", env!("CARGO_BIN_EXE_vpn-controllerd")),
         (
-            "vpn-controller-guard",
-            env!("CARGO_BIN_EXE_vpn-controller-guard"),
+            "vpn-egress-guard-daemon",
+            env!("CARGO_BIN_EXE_vpn-egress-guard-daemon"),
+        ),
+        (
+            "vpn-egress-guard-init",
+            env!("CARGO_BIN_EXE_vpn-egress-guard-init"),
         ),
     ]
     // rules_rust sets the same variables to paths relative to the runfiles

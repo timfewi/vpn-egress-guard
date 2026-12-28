@@ -1,9 +1,9 @@
 # Build measurements and unqualified runtime costs
 
-On one x86_64 Linux guest (AMD Ryzen 7 260, 23.5 GiB RAM), two optimized
+On one x86_64 Linux guest, two optimized
 builds per tool used the same program sources, public dependency pins,
 [compiler environment](../CONTRIBUTING.md) and five jobs. The targets were
-`vpnctl`, `vpn-controllerd` and `vpn-controller-guard`. Measurements exclude
+the CLI, daemon and policy initializer. Measurements exclude
 bootstrap, fetching, tests, the simulator and packaging. These samples cover
 the program build before the archive rule and inventory metadata were added.
 They do not measure service performance.
@@ -26,7 +26,7 @@ Bazel, Bazel, Cargo. Disk and memory use binary MiB.
   the Nix store and OS caches are shared, not previously compiled application
   outputs. First fetch locked inputs for the target outside the timer.
 * Time `cargo build --locked --offline --jobs 5 --bins --release` or
-  `bazel --batch --output_base="$tree" build --lockfile_mode=error -c opt --jobs=5 --nofetch //:vpnctl //:vpn-controllerd //:vpn-controller-guard`.
+  `bazel --batch --output_base="$tree" build --lockfile_mode=error -c opt --jobs=5 --nofetch //:vpnctl //:vpn-egress-guard-daemon //:vpn-egress-guard-init`.
   Include startup and exit, including a new JVM for each Bazel invocation.
   Replace `"invalid arguments"` in `src/lib.rs` with `"invalid program arguments"`
   in the temporary copy only. This entry helper remains shared by the three

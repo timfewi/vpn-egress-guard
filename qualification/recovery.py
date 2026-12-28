@@ -233,7 +233,7 @@ def measurements(report, fixture, nonce, boot, pins, start, end):
     fields(report, 'nonce', 'boot', 'tools', 'slices', 'samples')
     require(report['nonce'] == nonce and report['boot'] == boot)
     require(re.fullmatch(r'[0-9a-f]{32}', nonce) and int(nonce, 16))
-    fields(pins, 'kernel', 'nft', 'sshd', 'systemctl', 'vpn-controller-guard')
+    fields(pins, 'kernel', 'nft', 'sshd', 'systemctl', 'vpn-egress-guard-init')
     exact(report['tools'], pins)
     fields(report['slices'], 'vpntransport.slice', SLICE)
     ids = set()

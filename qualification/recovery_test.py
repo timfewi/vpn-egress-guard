@@ -350,7 +350,7 @@ class RecoveryTests(unittest.TestCase):
 class MeasurementTests(unittest.TestCase):
     def test_costs_bound_to_actual_inputs_and_current_boot(self):
         pins = dict(kernel='test', nft='nft', systemctl='systemctl', sshd=EXE)
-        pins['vpn-controller-guard'] = 'guard'
+        pins['vpn-egress-guard-init'] = 'guard'
         slices = {
             f'vpn{role}.slice': dict(
                 group=f'0::/vpn{role}.slice/{service}.service', inode=i, pid=i + 70

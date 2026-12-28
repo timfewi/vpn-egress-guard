@@ -34,3 +34,28 @@ While the service is enabled a missing, invalid, disabled or unsafe file is a
 failure, **not** a request to remove the filter. Replace while closed and restart
 through guarded ordering. Never reuse the previous profile's evidence. Keep
 the module disabled until host qualification and independent recovery exist.
+
+## Experimental DHCP wiring
+
+Choose the profile by network configuration. The default uses static addressing.
+For a single interface managed by NetworkManager with IPv4 DHCP, append
+this optional table to a **disabled** profile. The values below are examples.
+
+```toml
+[dhcp]
+interface = "net0"
+router = "192.168.42.1"
+user = 1000
+```
+
+The independent links credential must include the same object under
+`dhcp`. Use a 1–15 byte interface name starting with an ASCII letter
+and containing only ASCII letters, digits, hyphens or underscores. The names
+`lo`, `uplink0` and `tailscale0` are reserved. Use a private IPv4 address
+with a host octet from 1 through 254
+and a local user ID from 1000 through 59999 outside 39801–39804. This ID
+only permits router web traffic. It confers no control socket access.
+The worker checks the profile against its credential before granting access.
+The original recovery fields remain required in the links schema but create
+no SSH exceptions in DHCP mode. Keep real inputs outside the repository.
+See [installation and limits](installation.md#experimental-dhcp-evaluation).

@@ -11,6 +11,7 @@ struct Schema {
     policy: String,
     selection: String,
     exit_id: Option<String>,
+    dhcp: Option<super::policy::DhcpProfile>,
 }
 
 #[derive(PartialEq, Eq, Clone, Serialize, Deserialize)]
@@ -30,6 +31,7 @@ pub fn valid_id(id: &str) -> bool {
 
 #[derive(PartialEq, Eq, Clone)]
 pub struct Profile {
+    pub dhcp: Option<super::policy::DhcpProfile>,
     enabled: bool,
     selection: Intent,
 }
@@ -52,7 +54,11 @@ impl Profile {
             ("pinned", Some(id)) if valid_id(&id) => Intent::Pinned(id),
             _ => return Err("invalid selection"),
         };
+        if input.dhcp.as_ref().is_some_and(|p| !p.valid()) {
+            return Err("invalid DHCP wiring");
+        }
         Ok(Self {
+            dhcp: input.dhcp,
             enabled: input.enabled,
             selection,
         })

@@ -88,15 +88,15 @@ let
 in
 {
   services = {
-    vpn-controller-base = service ../systemd/vpn-controller-base.service;
-    vpn-controller-guard = service ../systemd/vpn-controller-guard.service;
-    vpn-controller-worker = service ../systemd/vpn-controller-worker.service;
-    vpn-controller = service ../systemd/vpn-controller.service;
+    vpn-egress-guard-base = service ../systemd/vpn-egress-guard-base.service;
+    vpn-egress-guard-init = service ../systemd/vpn-egress-guard-init.service;
+    vpn-egress-guard-worker = service ../systemd/vpn-egress-guard-worker.service;
+    vpn-egress-guard = service ../systemd/vpn-egress-guard.service;
     systemd-networkd = service ../systemd/systemd-networkd.service.d/egress.conf;
     tailscaled = service ../systemd/tailscaled.service.d/egress.conf;
     sshd = service ../systemd/sshd.service.d/egress.conf;
   };
-  sockets.vpn-controller = socket ../systemd/vpn-controller.socket;
+  sockets.vpn-egress-guard = socket ../systemd/vpn-egress-guard.socket;
   slices = {
     vpntransport = slice ../systemd/vpntransport.slice;
     vpnrecovery = slice ../systemd/vpnrecovery.slice;

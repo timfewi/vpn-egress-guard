@@ -1,7 +1,7 @@
 # Local commands and redacted health
 
 `vpnctl [--json | --human] [--socket ABSOLUTE_PATH] COMMAND` speaks v1 on
-`/run/vpn-controller/control.sock` by default. An explicit local socket changes
+`/run/vpn-egress-guard/control.sock` by default. An explicit local socket changes
 only the CLI's destination and cannot configure the listener. It may belong to
 the caller, root or the controller. Never trust a substituted socket for system
 health. Success requires a positive matching reply. A failed operation or
@@ -51,7 +51,7 @@ an eligible pin. A pinned profile cannot be overridden. Changing a selection
 requires closure before preference changes and complete fresh verification.
 `lock` cancels outstanding reads, closes the grant and clears the saved choice.
 A failed removal is reported separately. Inspect storage before restarting.
-Only versioned auto or pinned intent lives in `/var/lib/vpn-controller/intent.json`
+Only versioned auto or pinned intent lives in `/var/lib/vpn-egress-guard/intent.json`
 (0600 inside a 0700 directory). Never save grants, tickets, evidence or handles.
 A failed unlink or directory sync cannot produce a successful lock. If removal
 still fails on restart, dispatch cannot start. A crash before receiving the lock

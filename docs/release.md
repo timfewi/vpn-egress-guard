@@ -16,7 +16,7 @@ remote execution. From the pinned shell:
 
 ```sh
 ci/check.sh
-bazel build --lockfile_mode=error --nofetch -c opt //:vpnctl //:vpn-controllerd //:vpn-controller-guard //:release_bundle
+bazel build --lockfile_mode=error --nofetch -c opt //:vpnctl //:vpn-egress-guard-daemon //:vpn-egress-guard-init //:release_bundle
 out=$(bazel info --lockfile_mode=error -c opt bazel-bin)
 python3 -IB ci/check-bundle.py "$out"
 python3 -IB ci/artifacts.py "$out/release.tar"
@@ -34,7 +34,7 @@ checks metadata, paths and exact bytes, and resolves inventory relationships.
 
 | Content | Interpretation |
 | --- | --- |
-| `bin/vpnctl`, `bin/vpn-controllerd`, `bin/vpn-controller-guard` | Exact optimized Bazel outputs, not Cargo copies. The private network worker is a mode of the daemon. |
+| `bin/vpnctl`, `bin/vpn-egress-guard-daemon`, `bin/vpn-egress-guard-init` | Exact optimized Bazel outputs, not Cargo copies. The private network worker is a mode of the daemon. |
 | `policy/profile.example.toml` | Unmodified, disabled syntax example. No host wiring or active configuration. |
 | `systemd/` | Early unconditional base and guard, runtime writer, controller and socket, two reserved slices and three producer drop-ins. Templates only, not activated. |
 | `sbom.spdx.json` | SPDX 2.3 package inventory from both locked views, plus native and integration prerequisites. |

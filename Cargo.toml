@@ -6,6 +6,9 @@ edition = "2024"
 rust-version = "1.88"
 publish = false
 
+[features]
+dhcp-probes = []
+
 [dependencies]
 http-body-util = "=0.1.5"
 hyper = { version = "=1.11.1", features = ["client", "http1"] }

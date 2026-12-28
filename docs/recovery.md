@@ -2,7 +2,7 @@
 
 **Disabled by default, not deployment instructions.** Importing the NixOS
 module creates no users, units, paths or rules unless explicitly enabled.
-`services.vpnController.enable` also requires the independent `qualifiedHost`
+`services.vpnEgressGuard.enable` also requires the independent `qualifiedHost`
 attestation, `independentRecovery`, compatible host options and the exact
 [archive and review inputs](installation.md). No flag replaces testing or
 overrides runtime checks. Cargo builds are development-only. Never transfer

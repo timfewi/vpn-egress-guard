@@ -158,7 +158,7 @@ def run(api, schema):
         ('observed.previous.nar.glibc', bad),
         ('observed.candidate.review.policy.profile', bad),
         ('observed.candidate.review.helpers.kernel', '/unknown'),
-        ('observed.candidate.rendered_units.systemd/vpn-controller.socket', bad),
+        ('observed.candidate.rendered_units.systemd/vpn-egress-guard.socket', bad),
         ('reviewed_at', '2030-02-29T00:00:00Z'),
         ('reviewed_at', '2030-01-09T00:00:00Z'),
         ('expires_at', '2030-02-02T00:00:00Z'),

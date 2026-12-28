@@ -42,7 +42,7 @@ use uuid::Uuid;
 use verification::Check;
 use worker_client::Client;
 
-const INTENT: &str = "/var/lib/vpn-controller/intent.json";
+const INTENT: &str = "/var/lib/vpn-egress-guard/intent.json";
 const UNAVAILABLE: &str = "controller unavailable";
 type Result<T> = std::result::Result<T, &'static str>;
 type Sample = Snapshot<Observed>;
@@ -235,7 +235,8 @@ async fn launch(listener: UnixListener) -> Result<()> {
     let (writer, epoch) = Client::connect().await?;
     let machine = scheduler::restart(epoch, Path::new(INTENT))?;
     let (tx, rx, interlock) = scheduler::inbox();
-    let monitor = Arc::new(Monitor::open()?);
+    let profile = RuntimeProfile::load()?;
+    let monitor = Arc::new(Monitor::open(profile.dhcp.clone())?);
     // Keep the preflighted resolver identity even between verification attempts.
     let (bytes, resolver) = monitor.resolver_file()?;
     routes::resolver(&bytes)?;
@@ -246,7 +247,7 @@ async fn launch(listener: UnixListener) -> Result<()> {
         interlock,
         machine,
         boot,
-        profile: RuntimeProfile::load()?,
+        profile,
         resolver,
         monitor,
         catalog: Catalog::default(),

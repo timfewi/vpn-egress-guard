@@ -1,20 +1,20 @@
 [Unit]
 Description=Verified egress controller
-Requires=vpn-controller.socket vpn-controller-guard.service
-BindsTo=vpn-controller-worker.service tailscaled.service
-After=vpn-controller-guard.service vpn-controller-worker.service vpn-controller.socket tailscaled.service
+Requires=vpn-egress-guard.socket vpn-egress-guard-init.service
+BindsTo=vpn-egress-guard-worker.service tailscaled.service
+After=vpn-egress-guard-init.service vpn-egress-guard-worker.service vpn-egress-guard.socket tailscaled.service
 
 [Service]
 Type=exec
-User=vpncontroller
-Group=vpncontroller
+User=vpnegress
+Group=vpnegress
 SupplementaryGroups=vpnwriter
-ExecStart=/run/current-system/sw/bin/vpn-controllerd
+ExecStart=/run/current-system/sw/bin/vpn-egress-guard-daemon
 CapabilityBoundingSet=
 AmbientCapabilities=
 RuntimeDirectory=vpn-guard-status
 RuntimeDirectoryMode=0755
-StateDirectory=vpn-controller
+StateDirectory=vpn-egress-guard
 StateDirectoryMode=0700
 UMask=0077
 NoNewPrivileges=yes

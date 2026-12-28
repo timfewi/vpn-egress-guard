@@ -26,7 +26,7 @@ let
     nft = lib.getExe' pkgs.nftables "nft";
     systemctl = lib.getExe' pkgs.systemd "systemctl";
     kernel = pkgs.linuxPackages.kernel.modDirVersion;
-    vpn-controller-guard = "${artifacts.package input}/bin/vpn-controller-guard";
+    vpn-egress-guard-init = "${artifacts.package input}/bin/vpn-egress-guard-init";
   };
   ssh = {
     enable = true;

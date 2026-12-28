@@ -141,8 +141,8 @@ host activation. No live credentials are needed.
 
 | Component | Responsibility |
 | --- | --- |
-| `vpn-controller-guard` | Installs a default-drop policy before networking starts. |
-| `vpn-controllerd` | Accepts authenticated local commands, selects an exit and checks the path. Tailscale operates the tunnel. |
+| `vpn-egress-guard-init` | Installs a default-drop policy before networking starts. |
+| `vpn-egress-guard-daemon` | Accepts authenticated local commands, selects an exit and checks the path. Tailscale operates the tunnel. |
 | Network worker | Independently validates the request, updates nftables and reads the rules back from the kernel. |
 | `vpnctl` | Validates offline examples and sends operator requests to the controller. |
 
@@ -158,7 +158,7 @@ and [network writer](docs/worker.md) for the enforcement details.
 
 ## Live operation and privacy
 
-The guard is experimental and disabled by default. The only live profile targets [Tailscale's paid Mullvad add-on](https://tailscale.com/docs/features/exit-nodes/mullvad-exit-nodes).
+The guard is experimental and disabled by default. The supported provider is [Tailscale's paid Mullvad add-on](https://tailscale.com/docs/features/exit-nodes/mullvad-exit-nodes).
 VPN access is purchased separately. Provider approval and host qualification
 are still pending.
 
@@ -168,12 +168,19 @@ requests per minute** plus DNS lookups. Addresses, timing and random challenge
 names can be correlated. Read the [privacy analysis](docs/privacy.md) before
 considering live checks. The guard cannot guarantee anonymity.
 
-The first evaluation target is a single static NixOS network namespace with
-systemd, nftables and Unix peer pidfds on x86_64 Linux. Other architectures,
+The evaluation target is a single NixOS network namespace with systemd,
+nftables and Unix peer pidfds on x86_64 Linux. Other architectures,
 containers, alternate namespaces, sleep and competing firewall managers are
-outside the tested scope. There are no general exceptions for direct access,
-LAN traffic, forwarding or captive portals. Recovery requires a tested
-console and a narrow SSH reply path.
+outside the tested scope. Neither profile grants general access to the LAN,
+direct Internet traffic, forwarding or captive portals.
+
+Choose the profile by network configuration and recovery requirements.
+
+* **Static** (default) uses systemd-networkd, a tested console and a narrow
+  SSH reply path.
+* **[DHCP](docs/installation.md#experimental-dhcp-evaluation)** uses one
+  NetworkManager interface and requires local console access with OpenSSH
+  disabled. This profile is experimental and remains unqualified.
 
 ## Development and review
 
@@ -181,7 +188,7 @@ Run `just` to list the [development commands](CONTRIBUTING.md#development-shortc
 Use `just check` for formatting, dependency pins and architecture checks.
 `just test` runs Cargo tests and `just bazel-test` runs the Bazel suites.
 `just ci` runs the [complete workflow](docs/ci.md), which compares 24 suites
-and 135 cases per runner.
+and 141 cases per runner.
 
 | Goal | Start here |
 | --- | --- |

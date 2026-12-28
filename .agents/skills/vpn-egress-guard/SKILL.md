@@ -83,14 +83,14 @@ existing pin or pin the reviewed source revision. Avoid unrelated lock updates.
 
 For a flake input named `vpn-egress-guard`, the entry in the target's
 `nixosSystem` modules list is `inputs.vpn-egress-guard.nixosModules.default`.
-Keep `services.vpnController.enable = false;` in the target module. If the
+Keep `services.vpnEgressGuard.enable = false;` in the target module. If the
 target already enables the service, do not silently disable or replace it.
 Report the existing configuration and clarify the requested migration.
 
 Evaluate the guard's disabled check with
 `nix eval --no-update-lock-file --raw .#checks.x86_64-linux.disabled.drvPath`.
 In the target flake, replace `HOST` with the actual configuration name and run
-`nix eval --no-update-lock-file --json .#nixosConfigurations.HOST.config.services.vpnController.enable`.
+`nix eval --no-update-lock-file --json .#nixosConfigurations.HOST.config.services.vpnEgressGuard.enable`.
 Expect `false`. Run the target's evaluation checks and review the diff for
 unexpected changes to units, firewall ownership and unrelated pins.
 

@@ -1,6 +1,6 @@
 # Network writer
 
-`vpn-controller-guard initialize` takes an exclusive root-created writer lock,
+`vpn-egress-guard-init initialize` takes an exclusive root-created writer lock,
 atomically replaces only `inet vpn_guard` with unconditional output and forward
 drop, then reads it back. Only then does it read the fixed service-manager
 credential `links` and install the closed exception inventory. No profile is
@@ -13,7 +13,7 @@ isolate the machine and fence the worker first.
 
 ## Private boundary
 
-`vpn-controllerd --network-worker` runs as a separate dedicated UID (39802)
+`vpn-egress-guard-daemon --network-worker` runs as a separate dedicated UID (39802)
 with only CAP_NET_ADMIN. Its sole Unix socket is in its own non-client-writable
 runtime directory. One connected controller UID (39801) at a time. Both peers
 require kernel credentials and process-lifetime pidfds. A versioned, bounded

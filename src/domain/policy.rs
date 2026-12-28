@@ -32,11 +32,37 @@ impl Handshake {
     }
 }
 
+/// This profile has a single network interface. Never learn exceptions from DHCP.
+#[derive(Deserialize, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct DhcpProfile {
+    pub interface: String,
+    pub router: Ipv4Addr,
+    pub user: u32,
+}
+impl DhcpProfile {
+    pub fn valid(&self) -> bool {
+        // Only literal device names may enter the quoted nft selector.
+        (1..=15).contains(&self.interface.len())
+            && self.interface.as_bytes()[0].is_ascii_alphabetic()
+            && self
+                .interface
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+            && !matches!(self.interface.as_str(), "lo" | TUNNEL | UPLINK)
+            && self.router.is_private()
+            && !matches!(self.router.octets()[3], 0 | 255)
+            && (1000..=59999).contains(&self.user)
+            && !(CONTROLLER..=OPERATOR).contains(&self.user)
+    }
+}
+
 /// Host wiring, not a way to add application exceptions. Bound by the service
 /// manager for the two privileged roles. No URLs, commands or filter text.
 #[derive(Deserialize, Clone, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Links {
+    pub dhcp: Option<DhcpProfile>,
     pub recovery4: Ipv4Addr,
     pub recovery6: Ipv6Addr,
     pub bootstrap4: Ipv4Addr,
@@ -44,6 +70,10 @@ pub struct Links {
     pub transport: Vec<IpAddr>,
 }
 impl Links {
+    pub(crate) fn uplink(&self) -> &str {
+        self.dhcp.as_ref().map_or(UPLINK, |l| l.interface.as_str())
+    }
+
     pub(crate) fn handshakes(&self) -> [Handshake; 2] {
         [
             Handshake {
@@ -56,7 +86,8 @@ impl Links {
     }
 
     pub fn valid(&self) -> bool {
-        contains("100.64.0.0/10", self.recovery4.into())
+        self.dhcp.as_ref().is_none_or(DhcpProfile::valid)
+            && contains("100.64.0.0/10", self.recovery4.into())
             && self.recovery4 != DNS4
             && contains("fd7a:115c:a1e0::/48", self.recovery6.into())
             && self.recovery6 != DNS6
@@ -73,6 +104,8 @@ pub enum Principal {
     Verifier,
     Transport,
     Recovery,
+    Manager,
+    Router(u32),
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Link {
@@ -92,6 +125,7 @@ pub enum Flow {
     Tcp(u16),
     Udp(u16),
     SshReply,
+    Dhcp,
     NeighbourDiscovery,
     Data,
 }
@@ -123,6 +157,20 @@ pub fn rules(links: &Links) -> Vec<Rule> {
             })
         };
         allow(Any, Local, Loopback, Data, false);
+        if !v6 && let Some(dhcp) = &links.dhcp {
+            for addr in [Ipv4Addr::BROADCAST, dhcp.router] {
+                allow(Manager, Physical, Exact(addr.into()), Dhcp, false);
+            }
+            for port in [80, 443, 8080] {
+                allow(
+                    Router(dhcp.user),
+                    Physical,
+                    Exact(dhcp.router.into()),
+                    Tcp(port),
+                    true,
+                );
+            }
+        }
         if v6 {
             // ND has no reliable socket UID. Untrusted raw sockets are outside
             // the supported host model. Check the actual packet shape instead.
@@ -133,7 +181,9 @@ pub fn rules(links: &Links) -> Vec<Rule> {
         } else {
             links.recovery4.into()
         });
-        allow(Recovery, Tunnel, management, SshReply, false);
+        if links.dhcp.is_none() {
+            allow(Recovery, Tunnel, management, SshReply, false);
+        }
         let bootstrap = Exact(if v6 {
             links.bootstrap6.into()
         } else {
@@ -142,6 +192,16 @@ pub fn rules(links: &Links) -> Vec<Rule> {
         let resolver = Exact(if v6 { DNS6.into() } else { DNS4.into() });
         for protocol in [Tcp(53), Udp(53)] {
             allow(Transport, Physical, bootstrap, protocol, false);
+            if links.dhcp.is_some() {
+                // Only tailscaled may contact the provider DNS upstreams.
+                // Keep these private upstreams off the physical dispatch chain.
+                let upstream = if v6 {
+                    Ipv6Addr::new(0xfc00, 0xbbbb, 0xbbbb, 0xbb01, 0, 0, 0, 1).into()
+                } else {
+                    Ipv4Addr::new(10, 64, 0, 1).into()
+                };
+                allow(Transport, Tunnel, Exact(upstream), protocol, false);
+            }
             allow(Verifier, Tunnel, resolver, protocol, false);
             allow(Any, Tunnel, resolver, protocol, true);
         }
@@ -195,6 +255,9 @@ impl Rule {
         let service = match self.flow {
             Flow::Tcp(port) => p.protocol == Transport::Tcp && p.destination_port == port,
             Flow::Udp(port) => p.protocol == Transport::Udp && p.destination_port == port,
+            Flow::Dhcp => {
+                p.protocol == Transport::Udp && p.source_port == 68 && p.destination_port == 67
+            }
             Flow::SshReply => {
                 p.protocol == Transport::Tcp && p.reply && p.established && p.source_port == 22
             }

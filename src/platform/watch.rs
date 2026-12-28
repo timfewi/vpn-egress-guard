@@ -21,13 +21,14 @@ const GROUPS: u32 = (libc::RTMGRP_LINK
     | (1 << (libc::RTNLGRP_IPV6_RULE - 1));
 
 pub(crate) struct Monitor {
+    pub(crate) dhcp: Option<crate::domain::policy::DhcpProfile>,
     driver: JoinHandle<()>,
     receiver: watch::Receiver<Option<Uuid>>,
 }
 
 impl Monitor {
     /// Subscribe before taking snapshots. The thread owns the descriptor.
-    pub fn open() -> Result<Self, &'static str> {
+    pub fn open(dhcp: Option<crate::domain::policy::DhcpProfile>) -> Result<Self, &'static str> {
         let fd = socket(
             AddressFamily::Netlink,
             SockType::Raw,
@@ -54,7 +55,11 @@ impl Monitor {
                 sender.send_replace(None);
             })
             .map_err(|_| LOST)?;
-        Ok(Self { driver, receiver })
+        Ok(Self {
+            driver,
+            receiver,
+            dhcp,
+        })
     }
 
     pub fn stamp(&self) -> Result<Uuid, &'static str> {

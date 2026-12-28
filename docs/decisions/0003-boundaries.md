@@ -15,7 +15,7 @@ select four roles:
 * `vpnctl.rs` calls `cli::run`. Offline profile validation and explanation read
   bounded files. Live requests use `control::call` and `wire`, never nft or HTTP.
   The observer can read `status::read` or ask for status, not list or select.
-* `vpn-controllerd.rs` normally calls `daemon::run` as UID 39801. `control`
+* `vpn-egress-guard-daemon.rs` normally calls `daemon::run` as UID 39801. `control`
   imports `wire::Peer` and mixes authorization, schemas and socket I/O.
   `daemon` imports `catalog`, `local`, `provider`, `probe`, `watch`, `machine`,
   `status` and the private client from `writer_service`. It owns preferences,
@@ -24,7 +24,7 @@ select four roles:
   UID 39802. `worker::Writer` checks the authenticated session, profile stamp,
   event stamp, independently sampled path and deadline. `writer_service::Linux`
   implements its effects using `routes`, `watch` and `nft::Filter`.
-* `vpn-controller-guard.rs` calls `writer_service::guard` as root. The same
+* `vpn-egress-guard-init.rs` calls `writer_service::guard` as root. The same
   exclusive lock guards boot total drop, configured base and final close. Only
   `nft` sends `render` batches via `process::invoke`. The guard cannot grant.
 

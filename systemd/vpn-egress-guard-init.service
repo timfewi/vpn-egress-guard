@@ -1,9 +1,9 @@
 [Unit]
 Description=Closed egress policy with reviewed service exceptions
 DefaultDependencies=no
-Requires=vpn-controller-base.service vpntransport.slice vpnrecovery.slice
-After=vpn-controller-base.service vpntransport.slice vpnrecovery.slice
-Before=sysinit.target network-pre.target systemd-networkd.service tailscaled.service sshd.service vpn-controller-worker.service shutdown.target
+Requires=vpn-egress-guard-base.service vpntransport.slice vpnrecovery.slice
+After=vpn-egress-guard-base.service vpntransport.slice vpnrecovery.slice
+Before=sysinit.target network-pre.target systemd-networkd.service tailscaled.service sshd.service vpn-egress-guard-worker.service shutdown.target
 Conflicts=shutdown.target
 RefuseManualStop=yes
 
@@ -11,8 +11,8 @@ RefuseManualStop=yes
 Type=oneshot
 User=root
 RemainAfterExit=yes
-ExecStart=/run/current-system/sw/bin/vpn-controller-guard initialize
-ExecStop=/run/current-system/sw/bin/vpn-controller-guard close
+ExecStart=/run/current-system/sw/bin/vpn-egress-guard-init initialize
+ExecStop=/run/current-system/sw/bin/vpn-egress-guard-init close
 LoadCredential=links:/etc/vpn-egress-guard/links.json
 UMask=0022
 CapabilityBoundingSet=CAP_NET_ADMIN

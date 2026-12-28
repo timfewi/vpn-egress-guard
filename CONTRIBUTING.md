@@ -7,6 +7,14 @@ Use generated identities, injected observations, temporary files, in-memory
 TLS and local Unix peers. Never reproduce a fault on an operator machine.
 Read [SECURITY.md](SECURITY.md) before reporting anything sensitive.
 
+Name profiles by network behavior and recovery requirements. Keep hardware
+classes and private deployment history out of public names and examples.
+Keep real device names, network addresses, personal paths, local table names,
+captures and approval records outside this public repository. Use synthetic
+fixtures and supply host values through private configuration. Review the
+staged diff and commit identity before publishing. Ignore rules only cover
+some common filenames and do not protect tracked files.
+
 Start a source change at the [authority map](docs/architecture.md#source-map),
 not a new top-level module. Run `python3 -IB ci/architecture.py --self-test`
 and `python3 -IB ci/architecture.py` inside the locked shell. Keep effect

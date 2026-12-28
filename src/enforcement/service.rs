@@ -68,10 +68,14 @@ fn exclusive(create: bool) -> Result<File, &'static str> {
 }
 fn links(early: bool) -> Result<Links, &'static str> {
     let fixed = if early {
-        "/run/credentials/vpn-controller-guard.service/links"
+        "/run/credentials/vpn-egress-guard-init.service/links"
     } else {
-        "/run/credentials/vpn-controller-worker.service/links"
+        "/run/credentials/vpn-egress-guard-worker.service/links"
     };
+    read_links(fixed)
+}
+
+fn read_links(fixed: &str) -> Result<Links, &'static str> {
     let bytes = files::offline(fixed.as_ref(), 8192).map_err(|_| FAILED)?;
     let links: Links = crate::protocol::object(&bytes)?;
     links.valid().then_some(links).ok_or(FAILED)
@@ -85,6 +89,13 @@ fn run(future: impl Future<Output = Result<(), &'static str>>) -> Result<(), &'s
 }
 
 pub fn guard(args: &[String]) -> Result<(), &'static str> {
+    // Only the root router unit receives this credential. Never put the
+    // address into a generated unit, the Nix store or the public socket.
+    if args == ["router-address"] && geteuid().is_root() {
+        let wiring = read_links("/run/credentials/vpn-egress-guard-router.service/links")?;
+        println!("{}", wiring.dhcp.ok_or(FAILED)?.router);
+        return Ok(());
+    }
     let early = args == ["initialize"];
     if !early && args != ["close"] {
         return Err("invalid guard operation");
@@ -171,7 +182,11 @@ impl Backend for Linux<'_> {
         boottime()
     }
     fn profile(&self) -> Result<Stamp, &'static str> {
-        Ok(RuntimeProfile::load()?.stamp())
+        let profile = RuntimeProfile::load()?;
+        if profile.dhcp != self.monitor.dhcp {
+            return Err(FAILED);
+        }
+        Ok(profile.stamp())
     }
     fn events(&self) -> Result<Uuid, &'static str> {
         self.monitor.stamp()
@@ -249,9 +264,11 @@ async fn session(
 }
 async fn serve() -> Result<(), &'static str> {
     let mut term = signal(SignalKind::terminate()).map_err(|_| FAILED)?;
-    let mut filter = Filter::new(Some(links(false)?));
+    let wiring = links(false)?;
+    let dhcp = wiring.dhcp.clone();
+    let mut filter = Filter::new(Some(wiring));
     filter.reset().await?;
-    let monitor = Monitor::open()?;
+    let monitor = Monitor::open(dhcp)?;
     // Private RuntimeDirectory is owned by this service account. No path
     // component is client-controlled. Replacing a stale socket needs the fence.
     if std::path::Path::new(SOCKET)

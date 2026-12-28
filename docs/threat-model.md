@@ -28,7 +28,7 @@ Trust the pinned nft executable and kernel to report the same namespace
 faithfully. JSON and text are complementary representations, not independent
 trust roots. Matching handles and ordered rows detect visible replacement
 across the bracket, not handle reuse, a change restored between samples or
-mutation after the last read. A second firewall owner remains unsupported.
+mutation after the last read. A second owner of the guard table remains unsupported.
 The regular transport chain relies on exactly one caller. An extra entry
 would bypass the uplink, UID and socket checks, so both representations
 must prove the entire graph, not just the presence of the intended jump.
@@ -103,5 +103,13 @@ Never assume a blanket established-flow exception. On alarm use the console,
 isolate the host, stop renewal, re-establish and confirm default drop, diagnose
 the policy owner and verify the loaded profile. Restore compatible binaries and
 policy together while closed. Never flush to allow traffic. Resume only after
-new observations and a confirmed grant. No Direct, router, LAN or portal bypass.
+new observations and a confirmed grant. No Direct, general LAN or portal bypass.
 Packet behavior, boot ordering, sleep and recovery require isolated host tests.
+
+The [DHCP evaluation](installation.md#experimental-dhcp-evaluation)
+additionally trusts the NetworkManager service, the narrow router rule and
+the local console. It omits recovery SSH. Assume hostile DHCP and reused
+gateway addresses. A lease bounds router access but cannot identify the
+access point, prevent traffic to a lookalike router or detect a network change that
+produces no monitored network event. Do not send sensitive information over
+plain HTTP. Verify physical link and DNS behavior with independent captures.

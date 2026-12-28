@@ -12,16 +12,16 @@ import tarfile
 import tomllib
 
 
-PROGRAMS = {'bin/vpnctl', 'bin/vpn-controllerd', 'bin/vpn-controller-guard'}
+PROGRAMS = {'bin/vpnctl', 'bin/vpn-egress-guard-daemon', 'bin/vpn-egress-guard-init'}
 UNITS = {
     'systemd/sshd.service.d/egress.conf',
     'systemd/systemd-networkd.service.d/egress.conf',
     'systemd/tailscaled.service.d/egress.conf',
-    'systemd/vpn-controller-base.service',
-    'systemd/vpn-controller-guard.service',
-    'systemd/vpn-controller-worker.service',
-    'systemd/vpn-controller.service',
-    'systemd/vpn-controller.socket',
+    'systemd/vpn-egress-guard-base.service',
+    'systemd/vpn-egress-guard-init.service',
+    'systemd/vpn-egress-guard-worker.service',
+    'systemd/vpn-egress-guard.service',
+    'systemd/vpn-egress-guard.socket',
     'systemd/vpnrecovery.slice',
     'systemd/vpntransport.slice',
 }

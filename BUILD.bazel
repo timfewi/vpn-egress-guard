@@ -6,8 +6,8 @@ VERSION = "0.1.0"
 
 PROGRAMS = [
     "vpnctl",
-    "vpn-controllerd",
-    "vpn-controller-guard",
+    "vpn-egress-guard-daemon",
+    "vpn-egress-guard-init",
 ]
 
 SUITES = [
@@ -147,11 +147,11 @@ release_archive(
         "systemd/sshd.service.d/egress.conf",
         "systemd/systemd-networkd.service.d/egress.conf",
         "systemd/tailscaled.service.d/egress.conf",
-        "systemd/vpn-controller-base.service",
-        "systemd/vpn-controller-guard.service",
-        "systemd/vpn-controller-worker.service",
-        "systemd/vpn-controller.service",
-        "systemd/vpn-controller.socket",
+        "systemd/vpn-egress-guard-base.service",
+        "systemd/vpn-egress-guard-init.service",
+        "systemd/vpn-egress-guard-worker.service",
+        "systemd/vpn-egress-guard.service",
+        "systemd/vpn-egress-guard.socket",
         "systemd/vpnrecovery.slice",
         "systemd/vpntransport.slice",
     ],

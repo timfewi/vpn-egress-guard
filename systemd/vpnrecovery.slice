@@ -1,7 +1,7 @@
 [Unit]
 Description=Reserved SSH reply cgroup
 DefaultDependencies=no
-Before=vpn-controller-guard.service shutdown.target
+Before=vpn-egress-guard-init.service shutdown.target
 Conflicts=shutdown.target
 
 [Slice]

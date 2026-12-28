@@ -397,3 +397,125 @@ async fn unknown_malformed_or_duplicate_fields_are_not_normalized_away() {
     assert!(path::replay(duplicate.as_bytes()).await.is_none());
     assert!(path::replay(&vec![b' '; 524289]).await.is_none());
 }
+
+use vpn_egress_guard::domain::policy::DhcpProfile;
+struct DynamicSource(Calls);
+impl Source for DynamicSource {
+    fn dhcp(&self) -> Option<DhcpProfile> {
+        Some(DhcpProfile {
+            interface: "net0".into(),
+            router: "192.168.42.1".parse().unwrap(),
+            user: 1000,
+        })
+    }
+    fn stamp(&self) -> Result<Uuid, &'static str> {
+        self.0.stamp()
+    }
+    fn resolver_file(&self) -> Result<(Vec<u8>, Stamp), &'static str> {
+        self.0.resolver_file()
+    }
+    async fn read(&self, query: Query) -> Result<Vec<u8>, &'static str> {
+        self.0.read(query).await
+    }
+}
+fn dynamic_source(mut input: Value, event: &'static str) -> DynamicSource {
+    let v = &mut input["snapshot"];
+    v["4"]["rules"].as_array_mut().unwrap().insert(1,json!({"priority":5100,"src":"all","dst":"192.168.42.1","table":"main","suppress_prefixlen":0}));
+    for row in v["4"]["routes"].as_array_mut().unwrap() {
+        if row["dev"] == "uplink0" && row["dst"] == "default" {
+            row["protocol"] = json!("dhcp");
+            row["prefsrc"] = json!("198.51.100.10");
+        }
+    }
+    v["6"]["routes"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|r| r["dev"] != "uplink0" || r["dst"].as_str().unwrap().starts_with('f'));
+    let mut source = calls(event);
+    source.kernel = path::decode(input.to_string().replace("uplink0", "net0").as_bytes()).unwrap();
+    DynamicSource(source)
+}
+
+#[tokio::test]
+async fn dhcp_requires_stable_dhcp_and_both_tunnel_families() {
+    let observation = routes::sample(&dynamic_source(request(), "stable"))
+        .await
+        .unwrap();
+    assert!(observation.path.gateway6.is_unspecified());
+    assert!(!observation.path.v6.is_unspecified());
+    assert!(
+        routes::sample(&dynamic_source(request(), "transient"))
+            .await
+            .is_err()
+    );
+    assert!(
+        routes::sample(&dynamic_source(request(), "lost"))
+            .await
+            .is_err()
+    );
+    assert!(
+        routes::sample(&dynamic_source(request(), "stable").0)
+            .await
+            .is_err()
+    );
+    for case in 0..7 {
+        let mut input = request();
+        let s = &mut input["snapshot"];
+        match case {
+            0 => s["links"][1]["operstate"] = json!("DOWN"),
+            1 => s["4"]["rules"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"priority":1,"table":"main"})),
+            2 => s["6"]["lookups"][0]["rows"][0]["dev"] = json!("uplink0"),
+            3 => s["resolver"] = json!("nameserver 192.168.42.1\n"),
+            4 => s["links"][1]["master"] = json!("bridge"),
+            5 => s["4"]["routes"].as_array_mut().unwrap().push(
+                json!({"dst":"default","protocol":"dhcp","dev":"uplink0","gateway":"192.168.42.1"}),
+            ),
+            _ => s["4"]["routes"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|r| r["dst"] != "198.51.100.10"),
+        }
+        assert!(
+            routes::sample(&dynamic_source(input, "stable"))
+                .await
+                .is_err(),
+            "case {case}"
+        );
+    }
+}
+
+/// Optional read-only compatibility probe. The resolver and clock are fixtures.
+/// Never print or save a route, interface address or peer list.
+#[tokio::test]
+#[cfg(feature = "dhcp-probes")]
+#[ignore = "requires an enrolled dhcp with GUARD_TEST_INTERFACE and GUARD_TEST_ROUTER"]
+async fn dhcp_route_vocabulary() {
+    struct Live(Calls);
+    impl Source for Live {
+        fn dhcp(&self) -> Option<DhcpProfile> {
+            Some(DhcpProfile {
+                interface: std::env::var("GUARD_TEST_INTERFACE").unwrap(),
+                router: std::env::var("GUARD_TEST_ROUTER").unwrap().parse().unwrap(),
+                user: 1000,
+            })
+        }
+        fn stamp(&self) -> Result<Uuid, &'static str> {
+            self.0.stamp()
+        }
+        fn resolver_file(&self) -> Result<(Vec<u8>, Stamp), &'static str> {
+            self.0.resolver_file()
+        }
+        async fn read(&self, query: Query) -> Result<Vec<u8>, &'static str> {
+            let response = std::process::Command::new("/run/current-system/sw/bin/ip")
+                .args(query.args())
+                .output()
+                .unwrap();
+            assert!(response.status.success());
+            Ok(response.stdout)
+        }
+    }
+    assert!(routes::sample(&Live(calls("stable"))).await.is_ok());
+}

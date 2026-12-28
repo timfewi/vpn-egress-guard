@@ -5,7 +5,7 @@ use crate::domain::{
     policy::{OBSERVER, OPERATOR},
 };
 use serde::{Deserialize, Serialize};
-pub const SOCKET: &str = "/run/vpn-controller/control.sock";
+pub const SOCKET: &str = "/run/vpn-egress-guard/control.sock";
 #[derive(Serialize, Deserialize, Clone, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Listing {

@@ -1,4 +1,4 @@
-# Behavioral migration matrix
+# Behavior and verification matrix
 
 Suite names refer to `tests/NAME.rs`. Run them with `cargo test --locked
 --test NAME` or `bazel test --lockfile_mode=error //:NAME_test` in the pinned
@@ -6,10 +6,10 @@ shell. The [public check](ci.md) runs and compares both inventories.
 Offline checks cannot discharge the last column. No production settings or
 previous grants are an input to a fresh installation.
 
-| Behavior retained | Public check | Intentional change | Still to qualify |
+| Behavior | Public check | Design choice | Still to qualify |
 | --- | --- | --- | --- |
-| `vpnctl`, `vpn-controllerd`, `vpn-controller-guard`, version and nonzero errors | `executables`: exact version and refusals | No privileged defaults in CLI | Installed file ownership |
-| `vpn-controller.service`, `vpn-controller.socket`, `vpn-controller-guard.service`, `services.vpnController` | policy and module evaluation: ordering and capabilities | Separate runtime writer, disabled opt-in | Boot, restart and failed unit dependencies |
+| `vpnctl`, `vpn-egress-guard-daemon`, `vpn-egress-guard-init`, version and nonzero errors | `executables`: exact version and refusals | No privileged defaults in CLI | Installed file ownership |
+| `vpn-egress-guard.service`, `vpn-egress-guard.socket`, `vpn-egress-guard-init.service`, `services.vpnEgressGuard` | policy and module evaluation: ordering and capabilities | Separate runtime writer, disabled opt-in | Boot, restart and failed unit dependencies |
 | Policy set by administrator | profile: schema, mode, owner and replacement | One bounded versioned root file, not launch flags, home or checkout settings | Real filesystem and update procedure |
 | `list`, `select auto` and explicit pinning | `catalog`, `ipc`: catalog freshness and selected stable ID | Revalidate handles, never silently fail over a pin. Automatic change needs a new closed generation | Managed account eligibility, provider rotation |
 | Running supported LocalAPI, masked selection and preference readback | `catalog`, `provider`: offline, duplicate, malformed and stale peers | Reject unapproved domains and unsafe DNS or LAN preferences | Exact LocalAPI versions and socket permissions |
@@ -17,7 +17,7 @@ previous grants are an input to a fresh installation.
 | Provider-attributed DNS, not literal relay equality | provider and network: wrong attribution or fallback | Strict resolver policy, no ordinary pre-grant queries | Split DNS, cache and fallback on host |
 | `verify`, periodic renewal and oldest observation bound | `lease`, `transitions`, `regression`: delays, generation changes, failed writes | Per-attempt ordering and explicit unknown on unconfirmed closure, not grace after failure | Measured detection and kernel expiry |
 | `lock`, startup and shutdown closure | transitions and worker: races, stale replies and loss | Require confirmation before changing selection. No Direct or drain-to-bypass | Death, late writes, suspend and resume |
-| Default drop for output and forwarding | `network`, `render`, `watch`, `worker`: dual stack, established flows and renderer | No router UI, LAN, arbitrary mesh, subnet or blanket established exceptions | Real packets including recovery SSH replies |
+| Default drop for output and forwarding | `network`, `render`, `watch`, `worker`: dual stack, established flows and renderer | No blanket LAN, mesh or established exceptions. Only the [DHCP profile](profile.md#experimental-dhcp-wiring) supports leased router web access | Real packets including recovery SSH replies |
 | Local v1 framing and authenticated `status`, `list`, `select`, `verify`, `lock` | ipc: actual Unix frames, invalid input and denied actions | Separate operator and observer permissions, observation no longer implies lock | Service credentials and process lifetime |
 | Private health and restart intent | `status`, `ipc`: expired exports, redaction and restart | Dedicated read-only research view, no active identity in health, no restored grant | Boot rollover, stale files and recovery |
 | Cargo builds and Rust TLS tests | `executables`, `tls`, `provider` on both runners | Add Bazel graph, pinned Nix shell and unsigned packaging | Independent builds, licenses and dependency review |
@@ -33,7 +33,7 @@ The [worker](worker.md) and [host integration](recovery.md) still require
 real kernel, service and recovery exercises. An in-memory test of a transport
 or a synthetic transaction is not evidence that the full deployment works.
 
-Before publishing a migration, verify the rights to each contribution,
+Before publishing a release, verify the rights to each contribution,
 preserve required attribution and obtain owner approval for the exact
 [source revision](release.md#independent-gates). Preserve safe behavior
 and keep identifiers out of status. Do not carry private configurations

@@ -1,10 +1,10 @@
 [Unit]
 Description=Local verified egress control
-Requires=vpn-controller-guard.service
-After=vpn-controller-guard.service
+Requires=vpn-egress-guard-init.service
+After=vpn-egress-guard-init.service
 
 [Socket]
-ListenStream=/run/vpn-controller/control.sock
+ListenStream=/run/vpn-egress-guard/control.sock
 SocketUser=root
 SocketGroup=vpncontrol
 SocketMode=0660

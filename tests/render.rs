@@ -3,6 +3,7 @@ use vpn_egress_guard::enforcement::render::{base, grant};
 
 fn wiring() -> Links {
     Links {
+        dhcp: None,
         recovery4: "100.64.1.2".parse().unwrap(),
         recovery6: "fd7a:115c:a1e0::2".parse().unwrap(),
         bootstrap4: "9.9.9.9".parse().unwrap(),
@@ -165,5 +166,172 @@ fn grant_replaces_one_index_without_rounding_or_extending() {
     }
     for index in [0, 1] {
         assert!(grant(index, 1000).is_err());
+    }
+}
+
+fn dhcp() -> Links {
+    let mut links = wiring();
+    links.dhcp = Some(vpn_egress_guard::domain::policy::DhcpProfile {
+        interface: "net0".into(),
+        router: "192.168.42.1".parse().unwrap(),
+        user: 1000,
+    });
+    links
+}
+
+#[test]
+fn dhcp_grants_both_keys_in_one_batch() {
+    use vpn_egress_guard::enforcement::render::grant_for;
+    let links = dhcp();
+    let rules = base(Some(&links)).unwrap();
+    assert!(!rules.contains("uplink0") && !rules.contains("recovery"));
+    assert_eq!(
+        rules
+            .matches("ip daddr @router rt ip nexthop 192.168.42.1")
+            .count(),
+        3
+    );
+    assert_eq!(rules.matches("udp sport 68 udp dport 67").count(), 2);
+    assert_eq!(
+        grant_for(&links, 2, links.dhcp.as_ref().unwrap().router, 3000).unwrap(),
+        format!(
+            "{}flush set inet vpn_guard router\nadd element inet vpn_guard router {{ 192.168.42.1 timeout 3s }}\n",
+            grant(2, 3000).unwrap()
+        )
+    );
+    let away = grant_for(&links, 2, "192.168.99.1".parse().unwrap(), 3000).unwrap();
+    assert!(away.ends_with("flush set inet vpn_guard router\n"));
+    assert!(!away.contains("add element inet vpn_guard router"));
+    assert!(grant_for(&links, 2, links.dhcp.as_ref().unwrap().router, 3001).is_err());
+}
+
+/// Only the child, in fresh user and network namespaces, can run nft.
+/// Stand-in cgroups exercise the kernel dialect, not real service membership.
+#[test]
+#[cfg(feature = "dhcp-probes")]
+#[ignore = "requires unprivileged user namespaces, ip, nft and cgroup v2"]
+fn dhcp_kernel() {
+    use vpn_egress_guard::enforcement::{
+        readback::{Identity, observe, observe_lease},
+        render::grant_for,
+    };
+    let links = dhcp();
+    let rules = base(Some(&links))
+        .unwrap()
+        .replace("vpntransport.slice", "system.slice")
+        .replace("vpnmanager.slice", "user.slice");
+    let lease = grant_for(&links, 2, links.dhcp.as_ref().unwrap().router, 3000).unwrap();
+    let result = std::process::Command::new("unshare")
+        .args([
+            "-Urn",
+            "bash",
+            "-euc",
+            r#"
+        ip link add tailscale0 index 2 type dummy
+        ip link add net0 type dummy
+        ip link set tailscale0 up
+        ip link set net0 up
+        ip addr add 192.168.42.2/24 dev net0
+        ip route add default dev net0
+        snapshot() {
+            nft -a -n -j list table inet vpn_guard
+            echo ---
+            nft -a -n list table inet vpn_guard
+            echo ---
+            nft -a -n -j list table inet vpn_guard
+            echo ---
+        }
+        permitted() {
+            python3 -c 'import socket; socket.socket(socket.AF_INET,socket.SOCK_DGRAM).sendto(b"probe",("9.9.9.9",443))'
+        }
+        denied() {
+            python3 -c '
+import socket
+for port in (53,443,853):
+    try:
+        socket.socket(socket.AF_INET,socket.SOCK_DGRAM).sendto(b"probe",("9.9.9.9",port))
+    except PermissionError:
+        continue
+    raise AssertionError("physical egress")
+'
+        }
+        permitted
+        nft -f - <<<"$1"
+        snapshot
+        denied
+        nft -f - <<<"$2"
+        snapshot
+        denied
+        ip addr add 100.64.1.3/32 dev tailscale0
+        ip route add 9.9.9.9/32 dev tailscale0
+        permitted
+        ip link delete tailscale0
+        denied
+        nft -f - <<<"$1"
+        snapshot
+        denied
+        ip link add tailscale0 index 2 type dummy
+        nft -f - <<<"$2"
+        ip link set tailscale0 up
+        ip addr add 100.64.1.3/32 dev tailscale0
+        ip route add 9.9.9.9/32 dev tailscale0
+        permitted
+        sleep 4
+        snapshot
+        denied
+    "#,
+            "test",
+            &rules,
+            &lease,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let out = String::from_utf8(result.stdout)
+        .unwrap()
+        .replace("system.slice", "vpntransport.slice")
+        .replace("user.slice", "vpnmanager.slice");
+    let data: Vec<_> = out.split("---\n").map(str::as_bytes).collect();
+    assert_eq!(data.len(), 13);
+    for i in [0, 6, 9] {
+        assert!(
+            observe(data[i], data[i + 1], data[i + 2], Some(&links), true).is_ok(),
+            "closed snapshot {i}"
+        );
+    }
+    let id = Identity {
+        expected_index: 2,
+        index_before: 2,
+        index_after: 2,
+    };
+    assert!(observe_lease(data[3], data[4], data[5], &links, true, id, 100).is_ok());
+    let bad = String::from_utf8_lossy(data[3]).replace("192.168.42.1", "192.168.42.2");
+    assert!(observe_lease(bad.as_bytes(), data[4], data[5], &links, true, id, 100).is_err());
+}
+
+#[test]
+fn only_validated_interface_names_reach_firewall_rules() {
+    let mut links = dhcp();
+    links.dhcp.as_mut().unwrap().interface = "link-test_3".into();
+    let rules = base(Some(&links)).unwrap();
+    assert!(rules.contains("oifname \"link-test_3\""));
+    assert!(!rules.contains("net0"));
+    for name in [
+        "",
+        "lo",
+        "uplink0",
+        "tailscale0",
+        "net*",
+        "a\"b",
+        "a\\b",
+        "a\nb",
+        "abcdefghijklmnop",
+    ] {
+        links.dhcp.as_mut().unwrap().interface = name.into();
+        assert!(base(Some(&links)).is_err());
     }
 }

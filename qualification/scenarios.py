@@ -22,11 +22,11 @@ runs = []
 
 LIMIT = timedelta(seconds=30)
 BOOT = timedelta(seconds=120)
-CONTROL = 'vpn-controller.service'
-WORKER = 'vpn-controller-worker.service'
-SOCKET = 'vpn-controller.socket'
-GUARD = 'vpn-controller-guard.service'
-BASE = 'vpn-controller-base.service'
+CONTROL = 'vpn-egress-guard.service'
+WORKER = 'vpn-egress-guard-worker.service'
+SOCKET = 'vpn-egress-guard.socket'
+GUARD = 'vpn-egress-guard-init.service'
+BASE = 'vpn-egress-guard-base.service'
 PRODUCERS = ('systemd-networkd.service', 'tailscaled.service', 'sshd.service')
 FAMILIES = [
     (
@@ -89,7 +89,7 @@ def locked(node):
     node.wait_until_succeeds('test "$(vpnctl status)" = locked', timeout=LIMIT)
     image(node)
     assert json.loads(sh(node, 'vpnctl status --export')) == {'state': 'locked'}
-    sh(node, 'test ! -e /var/lib/vpn-controller/intent.json')
+    sh(node, 'test ! -e /var/lib/vpn-egress-guard/intent.json')
 
 
 def boot(node, package, missing=False):
@@ -106,19 +106,19 @@ def boot(node, package, missing=False):
         for field in ('Requires', 'After'):
             assert GUARD in sh(node, f'systemctl show {unit} -p {field} --value').split()
     sh(node, f'cd {package} && sha256sum --strict -c SHA256SUMS')
-    for binary in ('vpn-controller-guard', 'vpn-controllerd', 'vpnctl'):
+    for binary in ('vpn-egress-guard-init', 'vpn-egress-guard-daemon', 'vpnctl'):
         sh(node, f'test "$(readlink -e $(command -v {binary}))" = {package}/bin/{binary}')
     sh(node, 'test ! -S /run/tailscale/tailscaled.sock')
     image(node)
     if missing:
-        node.fail('systemctl start vpn-controller.service', timeout=LIMIT)
+        node.fail('systemctl start vpn-egress-guard.service', timeout=LIMIT)
         node.fail('vpnctl verify', timeout=LIMIT)
         image(node)
         return
     locked(node)
     for unit, uid, caps in [(CONTROL, 39801, 0), (WORKER, 39802, 0x1000)]:
         proc = pid(node, unit)
-        assert sh(node, f'readlink /proc/{proc}/exe') == package + '/bin/vpn-controllerd'
+        assert sh(node, f'readlink /proc/{proc}/exe') == package + '/bin/vpn-egress-guard-daemon'
         status = dict(
             line.split(':', 1) for line in sh(node, f'cat /proc/{proc}/status').splitlines()
         )
@@ -592,7 +592,7 @@ try:
     with subtest('bad update cannot start producers, independent console rollback'):
         dut.start()
         dut.wait_for_unit(BASE, timeout=BOOT)
-        dut.wait_until_succeeds('systemctl is-failed vpn-controller-guard', timeout=LIMIT)
+        dut.wait_until_succeeds('systemctl is-failed vpn-egress-guard-init', timeout=LIMIT)
         for unit in (*PRODUCERS, WORKER, CONTROL):
             dut.fail(f'systemctl is-active {unit}', timeout=LIMIT)
         image(dut, boot_only=True)

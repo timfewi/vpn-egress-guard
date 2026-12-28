@@ -11,6 +11,7 @@ use vpn_egress_guard::{
 
 fn links() -> Links {
     Links {
+        dhcp: None,
         recovery4: "100.77.1.1".parse().unwrap(),
         recovery6: "fd7a:115c:a1e0::17".parse().unwrap(),
         bootstrap4: "9.9.9.9".parse().unwrap(),
@@ -269,5 +270,88 @@ async fn effective_app_verifier_and_dns_paths_must_agree_without_event_loss() {
             case == "ok",
             "{case}"
         );
+    }
+}
+
+#[test]
+fn dhcp_restricts_bootstrap_and_leased_router_access() {
+    let mut wiring = links();
+    let router = "192.168.42.1".parse().unwrap();
+    wiring.dhcp = Some(DhcpProfile {
+        interface: "net0".into(),
+        router,
+        user: 1000,
+    });
+    let rows = rules(&wiring);
+    let allowed = |p: &Packet, grant| rows.iter().any(|r| r.permits(p, grant));
+    let mut p = packet(false);
+    p.link = Link::Physical;
+    p.destination = router.into();
+    for principal in [
+        Principal::Any,
+        Principal::Router(1000),
+        Principal::Router(1001),
+        Principal::Manager,
+        Principal::Transport,
+    ] {
+        p.principal = principal;
+        for grant in [false, true] {
+            for port in [22, 53, 80, 443, 8080, 8443] {
+                p.destination_port = port;
+                assert_eq!(
+                    allowed(&p, grant),
+                    principal == Principal::Router(1000)
+                        && grant
+                        && matches!(port, 80 | 443 | 8080)
+                );
+            }
+        }
+    }
+    p.protocol = Transport::Udp;
+    p.source_port = 68;
+    p.destination_port = 67;
+    p.principal = Principal::Manager;
+    assert!(allowed(&p, false));
+    p.destination = "255.255.255.255".parse().unwrap();
+    assert!(allowed(&p, false));
+    p.source_port = 69;
+    assert!(!allowed(&p, true));
+    p.source_port = 68;
+    p.destination = "8.8.8.8".parse().unwrap();
+    assert!(!allowed(&p, true));
+    p.destination = router.into();
+    p.principal = Principal::Any;
+    assert!(!allowed(&p, true));
+    wiring.dhcp.as_mut().unwrap().user = 0;
+    assert!(rules(&wiring).is_empty());
+}
+
+#[test]
+fn dhcp_upstream_dns_is_transport_only_inside_the_tunnel() {
+    let mut wiring = links();
+    wiring.dhcp = Some(DhcpProfile {
+        interface: "net0".into(),
+        router: "192.168.42.1".parse().unwrap(),
+        user: 1000,
+    });
+    for addr in ["10.64.0.1", "fc00:bbbb:bbbb:bb01::1"] {
+        let mut p = packet(addr.contains(':'));
+        p.destination = addr.parse().unwrap();
+        p.destination_port = 53;
+        for protocol in [Transport::Udp, Transport::Tcp] {
+            p.protocol = protocol;
+            for user in [Principal::Any, Principal::Verifier, Principal::Transport] {
+                p.principal = user;
+                for link in [Link::Physical, Link::Tunnel] {
+                    p.link = link;
+                    for grant in [false, true] {
+                        assert_eq!(
+                            rules(&wiring).iter().any(|r| r.permits(&p, grant)),
+                            user == Principal::Transport && link == Link::Tunnel
+                        );
+                    }
+                }
+            }
+        }
     }
 }

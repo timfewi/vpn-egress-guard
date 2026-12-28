@@ -6,7 +6,7 @@ use crate::{
     domain::{
         address::{ALLOW6, DENY4, DENY6},
         lease::WRITE_BUDGET,
-        policy::{CONTROLLER, Flow, Link, Links, Principal, Rule, TUNNEL, Target, UPLINK, rules},
+        policy::{CONTROLLER, Flow, Link, Links, Principal, Rule, TUNNEL, Target, rules},
     },
     enforcement::worker::Entry,
     protocol::{unique_json, worker::FAILED},
@@ -30,6 +30,7 @@ pub struct View {
     base: Vec<Value>,
     identified: bool,
     pub entry: Option<Entry>,
+    pub(super) router: Option<std::net::Ipv4Addr>,
 }
 impl View {
     pub fn same_base(&self, other: &Self) -> bool {
@@ -68,25 +69,28 @@ fn field(protocol: &str, field: &str) -> Value {
 
 /// One exact encoding per selector, including comparison direction. Whole-tree
 /// equality rejects unknown fields even inside nested operands and verdicts.
-fn identity(rule: Rule, dialect: Dialect) -> Vec<Value> {
+fn identity(rule: Rule, dialect: Dialect, links: &Links) -> Vec<Value> {
     let mut out = Vec::new();
     let mut test = |left: Value, op: &str, right: Value| {
         out.push(json!({"match":{"op":op,"left":left,"right":right}}));
     };
     let link = match rule.link {
         Link::Local => "lo",
-        Link::Physical => UPLINK,
+        Link::Physical => links.uplink(),
         Link::Tunnel => TUNNEL,
     };
     test(meta("oifname"), "==", json!(link));
-    if rule.leased {
+    if rule.leased && rule.link == Link::Tunnel {
         test(meta("oif"), "==", json!("@lease"));
     }
     match rule.who {
         Principal::Any => (),
         Principal::Verifier => test(meta("skuid"), "==", json!(CONTROLLER)),
-        Principal::Recovery | Principal::Transport => {
-            let slice = if rule.who == Principal::Recovery {
+        Principal::Router(uid) => test(meta("skuid"), "==", json!(uid)),
+        Principal::Manager | Principal::Recovery | Principal::Transport => {
+            let slice = if rule.who == Principal::Manager {
+                "vpnmanager.slice"
+            } else if rule.who == Principal::Recovery {
                 "vpnrecovery.slice"
             } else {
                 "vpntransport.slice"
@@ -128,7 +132,22 @@ fn accept(rule: Rule, dialect: Dialect, mut out: Vec<Value>) -> Vec<Value> {
             test(destination(), "!=", denied(rule.v6, dialect));
         }
     }
+    if let Principal::Router(_) = rule.who {
+        let Target::Exact(ip) = rule.target else {
+            unreachable!()
+        };
+        test(destination(), "==", json!("@router"));
+        test(
+            json!({"rt":{"key":"nexthop","family":"ip"}}),
+            "==",
+            json!(ip),
+        );
+    }
     match rule.flow {
+        Flow::Dhcp => {
+            test(field("udp", "sport"), "==", json!(68));
+            test(field("udp", "dport"), "==", json!(67));
+        }
         Flow::Tcp(port) => test(field("tcp", "dport"), "==", json!(port)),
         Flow::Udp(port) => test(field("udp", "dport"), "==", json!(port)),
         Flow::SshReply => {
@@ -168,6 +187,8 @@ fn graph(links: Option<&Links>, dialect: Dialect) -> Result<Vec<Value>> {
     }
     if grouped {
         rows.push(json!({"chain":{"family":"inet","table":TABLE,"name":"transport"}}));
+    }
+    if grouped && links.is_some_and(|l| l.dhcp.is_none()) {
         rows.push(
             json!({"chain":{"family":"inet","table":TABLE,"name":"recovery_observe",
             "type":"filter","hook":"input","prio":10,"policy":"accept"}}),
@@ -178,21 +199,21 @@ fn graph(links: Option<&Links>, dialect: Dialect) -> Result<Vec<Value>> {
     if !links.valid() {
         return Err(FAILED);
     }
-    if grouped {
+    if links.dhcp.is_some() {
+        rows.push(json!({"set":{"family":"inet","table":TABLE,"name":"router","type":"ipv4_addr","flags":["timeout"]}}));
+    }
+    if grouped && links.dhcp.is_none() {
         rows.extend(links.handshakes().map(recovery::declaration));
     }
     let mut children = Vec::new();
     for (i, rule) in rules(links).into_iter().enumerate() {
         let label = format!("guard-{i}");
-        if grouped && rule.who == Principal::Transport {
-            if rule.link != Link::Physical
-                || rule.leased
-                || !matches!(rule.target, Target::Exact(_))
-            {
+        if grouped && rule.who == Principal::Transport && rule.link == Link::Physical {
+            if rule.leased || !matches!(rule.target, Target::Exact(_)) {
                 return Err(FAILED);
             }
             if children.is_empty() {
-                let mut jump = identity(rule, dialect);
+                let mut jump = identity(rule, dialect, links);
                 jump.push(json!({"jump":{"target":"transport"}}));
                 rows.push(row("output", "guard-transport", jump));
             }
@@ -201,13 +222,15 @@ fn graph(links: Option<&Links>, dialect: Dialect) -> Result<Vec<Value>> {
             rows.push(row(
                 "output",
                 &label,
-                accept(rule, dialect, identity(rule, dialect)),
+                accept(rule, dialect, identity(rule, dialect, links)),
             ));
         }
     }
-    if grouped {
+    if grouped && links.dhcp.is_none() {
         rows.extend(links.handshakes().map(recovery::reply));
-        rows.extend(children);
+    }
+    rows.extend(children);
+    if grouped && links.dhcp.is_none() {
         rows.extend(links.handshakes().map(recovery::listener));
     }
     Ok(rows)
@@ -309,6 +332,7 @@ fn decode(
     let mut handles = BTreeSet::new();
     let mut identified = header;
     let mut entry = None;
+    let mut router_key = None;
     for (row, required) in rows.iter_mut().zip(expected) {
         let fields = row.as_object_mut().filter(|v| v.len() == 1).ok_or(FAILED)?;
         let (kind, record) = fields.iter_mut().next().ok_or(FAILED)?;
@@ -339,6 +363,21 @@ fn decode(
                         _ => return Err(FAILED),
                     }
                 }
+                Some("router") => {
+                    let router = links.and_then(|l| l.dhcp.as_ref()).ok_or(FAILED)?.router;
+                    match (items, entry) {
+                        ([], _) => (),
+                        ([one], Some(lease)) if one["elem"]["val"] == json!(router) => {
+                            router_key = Some(router);
+                            let mut timer = one.clone();
+                            timer["elem"]["val"] = json!(lease.index);
+                            if element(&timer, Dialect::Structural, None)? != lease {
+                                return Err(FAILED);
+                            }
+                        }
+                        _ => return Err(FAILED),
+                    }
+                }
                 Some(name) => recovery::elements(name, items, obj.remove("count"))?,
                 None => return Err(FAILED),
             }
@@ -352,6 +391,7 @@ fn decode(
         base.push(row.take());
     }
     Ok(View {
+        router: router_key,
         base,
         identified,
         entry,
@@ -427,7 +467,7 @@ fn bracket(
     let index = active.map(|(index, _)| index);
     let first = decode(before, links, Dialect::Native, index)?;
     let last = decode(after, links, Dialect::Native, index)?;
-    if !first.identified || !first.same_base(&last) {
+    if !first.identified || first.router != last.router || !first.same_base(&last) {
         return Err(FAILED);
     }
     match (active, first.entry, last.entry) {

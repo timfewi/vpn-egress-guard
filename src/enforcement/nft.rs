@@ -88,7 +88,20 @@ impl Filter {
         mut budget: Budget,
         tunnel: Option<Tunnel<'_>>,
     ) -> Result<Option<Entry>, &'static str> {
+        let router = self
+            .links
+            .as_ref()
+            .and_then(|l| l.dhcp.as_ref())
+            .map(|p| p.router)
+            .filter(|router| {
+                tunnel
+                    .as_ref()
+                    .is_some_and(|t| t.expected.gateway == *router)
+            });
         let view = self.observe(&mut budget, tunnel).await?;
+        if view.router != router {
+            return Err(FAILED);
+        }
         if !self.closed.as_ref().is_some_and(|v| v.same_base(&view)) {
             return Err(FAILED);
         }
@@ -104,7 +117,12 @@ impl Filter {
         if self.links.is_none() || self.closed.is_none() {
             return Err(FAILED);
         }
-        let batch = render::grant(tunnel.expected.index, ttl)?;
+        let batch = render::grant_for(
+            self.links.as_ref().ok_or(FAILED)?,
+            tunnel.expected.index,
+            tunnel.expected.gateway,
+            ttl,
+        )?;
         invoke(&mut budget, &["-f", "-"], batch.as_bytes()).await?;
         self.checked(budget, Some(tunnel)).await
     }

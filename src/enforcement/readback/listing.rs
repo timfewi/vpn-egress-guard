@@ -59,6 +59,9 @@ fn expression(expr: &Value) -> Result<String> {
     if left["payload"]["field"] == "flags" {
         return Ok(format!("tcp flags == {:#x}", right.as_u64().ok_or(FAILED)?));
     }
+    if left.get("rt").is_some() {
+        return Ok(format!("rt ip nexthop {}", operand(right)?));
+    }
     if left.get("socket").is_some() {
         return Ok(format!("socket cgroupv2 level 1 {right}"));
     }
@@ -87,9 +90,9 @@ fn expression(expr: &Value) -> Result<String> {
     Ok(format!("{selector}{op}{}", operand(right)?))
 }
 
-fn timer(line: &str, first: Entry, last: Entry) -> Result<()> {
+fn timer(line: &str, key: &str, first: Entry, last: Entry) -> Result<()> {
     let prefix = format!(
-        "elements = {{ \"{TUNNEL}\" timeout {}s expires ",
+        "elements = {{ {key} timeout {}s expires ",
         last.ttl_ms / 1000
     );
     let text = line
@@ -150,7 +153,12 @@ pub(super) fn verify(bytes: &[u8], view: &View, first: Option<Entry>) -> Result<
     expect(&mut lines, "type iface_index")?;
     expect(&mut lines, "flags timeout")?;
     if let Some(last) = view.entry {
-        timer(lines.next().ok_or(FAILED)?, first.ok_or(FAILED)?, last)?;
+        timer(
+            lines.next().ok_or(FAILED)?,
+            &format!("\"{TUNNEL}\""),
+            first.ok_or(FAILED)?,
+            last,
+        )?;
     }
     expect(&mut lines, "}")?;
     for set in view
@@ -164,6 +172,21 @@ pub(super) fn verify(bytes: &[u8], view: &View, first: Option<Entry>) -> Result<
             &mut lines,
             &format!("set {name} {{ # handle {}", set["handle"]),
         )?;
+        if name == "router" {
+            expect(&mut lines, "type ipv4_addr")?;
+            expect(&mut lines, "flags timeout")?;
+            if let Some(router) = view.router {
+                let last = view.entry.ok_or(FAILED)?;
+                timer(
+                    lines.next().ok_or(FAILED)?,
+                    &router.to_string(),
+                    first.ok_or(FAILED)?,
+                    last,
+                )?;
+            }
+            expect(&mut lines, "}")?;
+            continue;
+        }
         expect(
             &mut lines,
             &format!("typeof {}", tuple(&set["type"]["typeof"])?),

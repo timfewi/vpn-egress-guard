@@ -10,10 +10,10 @@ traces below specify requirements, not measured latencies or a release grant.
 
 | Component | Owned effects | Not authority for |
 | --- | --- | --- |
-| `vpn-controller-guard` | With network administration capability, install an atomic default-drop base for output and forwarding at boot. Initialize or close on failure and shutdown. | Opening, renewal, user input, profile-dependent startup |
-| `vpn-controllerd` | Unprivileged orchestration, v1 Unix endpoint, bounded LocalAPI discovery and preference changes, route observations, TLS probes, intent and status publication | Arbitrary system commands, filter writes, client-supplied evidence |
+| `vpn-egress-guard-init` | With network administration capability, install an atomic default-drop base for output and forwarding at boot. Initialize or close on failure and shutdown. | Opening, renewal, user input, profile-dependent startup |
+| `vpn-egress-guard-daemon` | Unprivileged orchestration, v1 Unix endpoint, bounded LocalAPI discovery and preference changes, route observations, TLS probes, intent and status publication | Arbitrary system commands, filter writes, client-supplied evidence |
 | Private network worker | Separate restricted process with network administration capability. Authenticate only the controller. Independently validate the active profile and operation. Serialize fixed filter transactions and verify kernel results. | HTTP, general client sockets, caller-provided rules or programs |
-| `vpnctl` | Offline validation/explanation or a typed request to `/run/vpn-controller/control.sock` | Runtime policy, principals, leases, URLs or evidence injection |
+| `vpnctl` | Offline validation/explanation or a typed request to `/run/vpn-egress-guard/control.sock` | Runtime policy, principals, leases, URLs or evidence injection |
 | Research reader | Atomic read-only, boot-bound, expiring state summary | Control, selection, listing, verification, identifiers |
 
 The service manager orders the early guard before all network producers, then

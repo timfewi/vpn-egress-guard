@@ -37,6 +37,7 @@ pub fn decide(
     };
     let choose = |a: &str, b: &str| -> IpAddr { (if v6 { b } else { a }).parse().unwrap() };
     let links = Links {
+        dhcp: None,
         recovery4: "100.70.1.1".parse().unwrap(),
         recovery6: "fd7a:115c:a1e0::1".parse().unwrap(),
         bootstrap4: "9.9.9.9".parse().unwrap(),

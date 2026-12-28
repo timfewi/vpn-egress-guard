@@ -1,6 +1,6 @@
 # Synthetic option graph for evaluation, not a deployable configuration.
 { archive, review }: {
-  services.vpnController = {
+  services.vpnEgressGuard = {
     inherit archive review;
     enable = true;
     qualifiedHost = true;

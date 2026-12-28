@@ -3,7 +3,7 @@
 use crate::{
     domain::{
         identity::{Observed, Path, Stamp},
-        policy::{CONTROLLER, DNS4, DNS6},
+        policy::{CONTROLLER, DNS4, DNS6, DhcpProfile},
     },
     platform::{files, process, topology, watch::Monitor},
     protocol::unique_json,
@@ -52,12 +52,18 @@ impl Query {
 }
 
 pub trait Source: Sync {
+    fn dhcp(&self) -> Option<DhcpProfile> {
+        None
+    }
     fn resolver_file(&self) -> Result<(Vec<u8>, Stamp), &'static str>;
     fn stamp(&self) -> Result<Uuid, &'static str>;
     fn read(&self, query: Query) -> impl Future<Output = Result<Vec<u8>, &'static str>> + Send;
 }
 
 impl Source for Monitor {
+    fn dhcp(&self) -> Option<DhcpProfile> {
+        self.dhcp.clone()
+    }
     fn resolver_file(&self) -> Result<(Vec<u8>, Stamp), &'static str> {
         files::system_file(RESOLVER, 4096).map_err(|_| BAD)
     }
@@ -106,11 +112,14 @@ pub fn resolver(bytes: &[u8]) -> Result<IpAddr, &'static str> {
 
 async fn rows(s: &impl Source, q: Query) -> Result<Vec<Value>, &'static str> {
     let bytes = s.read(q).await?;
-    let Value::Array(data) = unique_json(&bytes).map_err(|_| BAD)? else {
+    let Value::Array(mut data) = unique_json(&bytes).map_err(|_| BAD)? else {
         return Err(BAD);
     };
     if data.is_empty() || data.len() > 4096 || !data.iter().all(Value::is_object) {
         return Err(BAD);
+    }
+    if let Some(dhcp) = s.dhcp() {
+        topology::normalize_dhcp(&mut data, q, dhcp)?;
     }
     Ok(data)
 }
@@ -141,7 +150,7 @@ async fn family(s: &impl Source, v6: bool) -> Result<(IpAddr, IpAddr), &'static 
     // A missing IPv6 UID echo is only meaningful in this complete context:
     // both actual UID queries, both destinations and no UID-dependent policy.
     topology::rules(&rules, v6)?;
-    let gateway = topology::routes(&tables, target, internet, dns)?;
+    let gateway = topology::routes(&tables, target, internet, dns, s.dhcp().is_some())?;
     Ok((internet.source, gateway))
 }
 
