@@ -13,7 +13,7 @@ or physically and use the independent console. Do not remove the filter.
 | Authority and compatibility | [Source map](architecture.md#source-map), [behavior matrix](migration.md), [decision](decisions/0003-boundaries.md) | One package, seven module roots, three executables, v1 control and separate research view. Only the guard or worker may own the writer, never both. |
 | Closed policy | [Network contract](network-policy.md), `tests/readback.rs`, `tests/native_policy.rs` | Match the intended ordered predicates and same-handle socket levels across both representations. Timer and ND behavior need real packet confirmation. |
 | Revocation | [Worker traces](worker.md), [commands](status.md), `tests/lifecycle.rs`, `tests/native_lease.rs` | Bind named timers to both numeric samples. Lock wins admission over normal work. Reap or fence helpers. No automatic replay, even after interrupted removal. Unknown is not locked. |
-| Effective path | [Provider](provider.md), [privacy](privacy.md), `tests/path_evidence.rs` | Compare complete dual-stack rules and tables, effective UID paths, resolver and exit identity around observations. One static namespace only. |
+| Effective path | [Provider](provider.md), [privacy](privacy.md), `tests/path_evidence.rs`, `tests/native_routes.rs` | Compare complete dual-stack rules and tables, effective UID paths, resolver and exit identity around observations. One static namespace only. |
 | Installation and qualification | [Exact staging](installation.md), [packet lab](../qualification/README.md), [evidence gate](qualification.md) | Verify opt bytes through unit projection and installed state. Keep Cargo development, lab wiring and real host approvals separate. |
 
 ## Local checks, no host changes
@@ -28,7 +28,7 @@ git rev-parse HEAD 'HEAD^{tree}'
 nix develop --no-update-lock-file --command bash ci/check.sh
 ```
 
-Require clean status, 20 matching integration suites and 100 named passes per
+Require clean status, 21 matching integration suites and 109 named passes per
 runner, no skips, the offline examples, and a checked unsigned archive. Stop
 on any mismatch. After preparation, to repeat individual checks **offline**
 enter `nix develop --offline --no-update-lock-file` and run:
@@ -38,6 +38,7 @@ set -eu
 cargo test --locked --offline --all-targets
 bazel test --lockfile_mode=error --nofetch --nocache_test_results //:fast_tests
 cargo run --locked --offline --quiet --example guard-sim < tests/fixtures/closed.json
+cargo run --locked --offline --quiet --example guard-sim < tests/fixtures/path.json
 bazel build --lockfile_mode=error --nofetch -c opt //:vpnctl //:vpn-controllerd //:vpn-controller-guard //:release_bundle
 out=$(bazel info --lockfile_mode=error --nofetch -c opt bazel-bin)
 python3 -IB ci/check-bundle.py "$out"
@@ -48,7 +49,7 @@ nix eval --offline --no-update-lock-file --raw .#qualification.x86_64-linux.drvP
 python3 -IB qualification/evidence.py --self-test
 ```
 
-The fixture should return `true` for the synthetic closed table. No grant is
+Both synthetic replays should return `true` for the closed table and path. No grant is
 requested. The derivation path means **evaluation only**. Never build that
 placeholder as a qualification run. Record revision, tools, complete logs,
 all 16 member digests including the manifest, and whole-tar SHA-256 privately.

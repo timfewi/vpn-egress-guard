@@ -2,6 +2,8 @@
 #![forbid(unsafe_code)]
 #[path = "support/packet.rs"]
 mod packet;
+#[path = "support/path.rs"]
+mod path;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -302,11 +304,21 @@ fn main() -> ExitCode {
     }
     // The first pass is only for routing. Never use a lossy Value to decide
     // acceptance: reparse original bytes and reject duplicate nested fields.
-    if serde_json::from_slice::<Value>(&bytes)
-        .is_ok_and(|v| matches!(v["kind"].as_str(), Some("readback" | "nft_observation")))
-    {
-        println!("{}", readback_request(&bytes).unwrap_or(false));
-        return ExitCode::SUCCESS;
+    if let Ok(request) = serde_json::from_slice::<Value>(&bytes) {
+        let verdict = match request["kind"].as_str() {
+            Some("readback" | "nft_observation") => Some(readback_request(&bytes).unwrap_or(false)),
+            // No I/O driver or timer, and only the inert replay implementation.
+            Some("path_observation") => Some(
+                tokio::runtime::Builder::new_current_thread()
+                    .build()
+                    .is_ok_and(|rt| rt.block_on(path::replay(&bytes)).is_some()),
+            ),
+            _ => None,
+        };
+        if let Some(ok) = verdict {
+            println!("{ok}");
+            return ExitCode::SUCCESS;
+        }
     }
     if bytes.len() > 65_536 {
         return ExitCode::FAILURE;

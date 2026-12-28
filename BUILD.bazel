@@ -18,6 +18,7 @@ SUITES = [
     "lifecycle",
     "native_lease",
     "native_policy",
+    "native_routes",
     "network",
     "path_evidence",
     "policy",
@@ -68,6 +69,7 @@ rust_binary(
         ":vpn_egress_guard",
         "@crates//:serde",
         "@crates//:serde_json",
+        "@crates//:tokio",
         "@crates//:uuid",
     ],
 )
@@ -90,6 +92,10 @@ NFT_EXAMPLES = [
         "readback": ["tests/fixtures/closed.json"],
         "native_lease": NFT_EXAMPLES,
         "native_policy": NFT_EXAMPLES,
+        "native_routes": [
+            "examples/support/path.rs",
+            "tests/fixtures/path.json",
+        ],
         "network": ["tests/fixtures/topology.json"],
         "path_evidence": ["tests/fixtures/topology.json"],
         "lease": ["examples/evidence.json"],

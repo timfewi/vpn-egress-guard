@@ -16,30 +16,20 @@ pub(super) const BAD: &str = "unqualified network path";
 const SAMPLE_APP: u32 = 65534;
 const RESOLVER: &[&str] = &["etc", "resolv.conf"];
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Query {
     Link,
     Table(bool),
     Rules(bool),
     Lookup(IpAddr, u32),
 }
-pub trait Source: Sync {
-    fn resolver_file(&self) -> Result<(Vec<u8>, Stamp), &'static str>;
-    fn stamp(&self) -> Result<Uuid, &'static str>;
-    fn read(&self, query: Query) -> impl Future<Output = Result<Vec<u8>, &'static str>> + Send;
-}
-
-impl Source for Monitor {
-    fn resolver_file(&self) -> Result<(Vec<u8>, Stamp), &'static str> {
-        files::system_file(RESOLVER, 4096).map_err(|_| BAD)
-    }
-    fn stamp(&self) -> Result<Uuid, &'static str> {
-        Monitor::stamp(self)
-    }
-    async fn read(&self, query: Query) -> Result<Vec<u8>, &'static str> {
+impl Query {
+    /// Exact arguments of the read-only adapter, also observable offline.
+    /// A response field never chooses the caller, family or destination.
+    pub fn args(self) -> Vec<String> {
         let family = |v6: bool| if v6 { "-6" } else { "-4" };
         let (target, user);
-        let args: &[&str] = match query {
+        let args: &[&str] = match self {
             Query::Link => &["-j", "-d", "link", "show"],
             Query::Table(v6) => &["-j", family(v6), "route", "show", "table", "all"],
             Query::Rules(v6) => &["-j", family(v6), "rule", "show"],
@@ -57,9 +47,28 @@ impl Source for Monitor {
                 ]
             }
         };
+        args.iter().map(|arg| (*arg).to_owned()).collect()
+    }
+}
+
+pub trait Source: Sync {
+    fn resolver_file(&self) -> Result<(Vec<u8>, Stamp), &'static str>;
+    fn stamp(&self) -> Result<Uuid, &'static str>;
+    fn read(&self, query: Query) -> impl Future<Output = Result<Vec<u8>, &'static str>> + Send;
+}
+
+impl Source for Monitor {
+    fn resolver_file(&self) -> Result<(Vec<u8>, Stamp), &'static str> {
+        files::system_file(RESOLVER, 4096).map_err(|_| BAD)
+    }
+    fn stamp(&self) -> Result<Uuid, &'static str> {
+        Monitor::stamp(self)
+    }
+    async fn read(&self, query: Query) -> Result<Vec<u8>, &'static str> {
+        let args = query.args();
         process::invoke(
             tokio::process::Command::new("/run/current-system/sw/bin/ip"),
-            args,
+            &args.iter().map(String::as_str).collect::<Vec<_>>(),
             &[],
             Duration::from_millis(450),
         )
@@ -106,14 +115,14 @@ async fn rows(s: &impl Source, q: Query) -> Result<Vec<Value>, &'static str> {
     Ok(data)
 }
 
-async fn lookup(s: &impl Source, ip: IpAddr, uid: u32) -> Result<IpAddr, &'static str> {
+async fn lookup(s: &impl Source, ip: IpAddr, uid: u32) -> Result<topology::Lookup, &'static str> {
     let rows = rows(s, Query::Lookup(ip, uid)).await?;
     let [row] = rows.as_slice() else {
         return Err(BAD);
     };
     topology::lookup(row, ip, uid)
 }
-async fn matching(s: &impl Source, ip: IpAddr) -> Result<IpAddr, &'static str> {
+async fn matching(s: &impl Source, ip: IpAddr) -> Result<topology::Lookup, &'static str> {
     let (a, b) = tokio::try_join!(lookup(s, ip, SAMPLE_APP), lookup(s, ip, CONTROLLER))?;
     (a == b).then_some(a).ok_or(BAD)
 }
@@ -122,34 +131,28 @@ async fn family(s: &impl Source, v6: bool) -> Result<(IpAddr, IpAddr), &'static 
     let target: IpAddr = if v6 { "2620:fe::fe" } else { "9.9.9.9" }
         .parse()
         .map_err(|_| BAD)?;
-    let (tables, rules, source) = tokio::try_join!(
+    let resolver: IpAddr = if v6 { DNS6.into() } else { DNS4.into() };
+    let (tables, rules, internet, dns) = tokio::try_join!(
         rows(s, Query::Table(v6)),
         rows(s, Query::Rules(v6)),
-        matching(s, target)
+        matching(s, target),
+        matching(s, resolver)
     )?;
+    // A missing IPv6 UID echo is only meaningful in this complete context:
+    // both actual UID queries, both destinations and no UID-dependent policy.
     topology::rules(&rules, v6)?;
-    let gateway = topology::routes(&tables, v6, source)?;
-    Ok((source, gateway))
+    let gateway = topology::routes(&tables, target, internet, dns)?;
+    Ok((internet.source, gateway))
 }
 
 pub async fn sample(s: &impl Source) -> Result<Observed, &'static str> {
     let events = s.stamp()?;
     let (bytes, resolver_stamp) = s.resolver_file()?;
     let resolver = resolver(&bytes)?;
-    let (links, (v4, gateway4), (v6, gateway6), dns4, dns6) = tokio::try_join!(
-        rows(s, Query::Link),
-        family(s, false),
-        family(s, true),
-        matching(s, DNS4.into()),
-        matching(s, DNS6.into())
-    )?;
+    let (links, (v4, gateway4), (v6, gateway6)) =
+        tokio::try_join!(rows(s, Query::Link), family(s, false), family(s, true))?;
     let (index, uplink) = topology::links(&links)?;
-    if v4 != dns4
-        || v6 != dns6
-        || (bytes, resolver_stamp) != s.resolver_file()?
-        || events.is_nil()
-        || events != s.stamp()?
-    {
+    if (bytes, resolver_stamp) != s.resolver_file()? || events.is_nil() || events != s.stamp()? {
         return Err(BAD);
     }
     let (IpAddr::V4(v4), IpAddr::V6(v6), IpAddr::V4(gateway4), IpAddr::V6(gateway6)) =

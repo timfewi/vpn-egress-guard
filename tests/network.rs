@@ -240,7 +240,11 @@ impl Source for Kernel {
                     } else {
                         "tailscale0"
                     };
-                json!([{"dst":ip,"uid":uid,"prefsrc":src,"table":52,"dev":dev}])
+                if ip.is_ipv6() {
+                    json!([{"dst":ip,"from":"::","prefsrc":src,"table":52,"dev":dev,"flags":[],"metric":1024,"pref":"medium"}])
+                } else {
+                    json!([{"dst":ip,"uid":uid,"prefsrc":src,"table":52,"dev":dev,"flags":[],"cache":[]}])
+                }
             }
             Query::Rules(v6) => {
                 let mut rules = fixture[if v6 { "6" } else { "4" }]["rules"].take();

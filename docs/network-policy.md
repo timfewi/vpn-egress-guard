@@ -45,7 +45,8 @@ an independent console. The guard does not configure inbound authentication.
 
 ## Path evidence
 
-Read `ip` JSON via a fixed executable and argument vocabulary. Check link
+Read `ip` JSON via the [fixed query and reply contract](provider.md#query-and-reply-are-different-evidence).
+Bind both UID-specific requests even without an IPv6 UID echo. Check link
 name, index and flags, both table 52 defaults and other tunnel prefixes.
 Reject ambiguous routing policy, multipath, explicit subnet routing and
 UID-specific rules. Check effective routing and source for an ordinary UID and
