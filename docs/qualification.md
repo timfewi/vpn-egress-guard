@@ -45,7 +45,7 @@ removes and corrupts every required field. It emits no usable attestation.
 The separate [adapter suite](../qualification/README.md#offline-assertions-and-private-replay)
 exercises the lab's own readback, identity, clock and paired-capture checks
 without launching a guest or invoking network tools. It is not part of the
-23 Rust suites or their 122 passes per build. A consistent sanitized replay
+24 Rust suites or their 131 passes per build. A consistent sanitized replay
 is **not** an operational report. No offline test satisfies a lab or hardware
 case. During the isolated lab keep the two original JSON observations, numeric
 listing, identity samples, event continuity and both clocks with each phase.

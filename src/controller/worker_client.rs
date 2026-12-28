@@ -14,7 +14,10 @@ use crate::{
 };
 use rustix::process::geteuid;
 use std::time::Duration;
-use tokio::{net::UnixStream, time::timeout};
+use tokio::{
+    net::UnixStream,
+    time::{Instant, timeout_at},
+};
 const EXCHANGE: Duration = Duration::from_millis(2800);
 
 /// Only controller orchestration can create the real client. A failed or
@@ -29,7 +32,8 @@ impl Client {
         if geteuid().as_raw() != CONTROLLER {
             return Err(FAILED);
         }
-        timeout(EXCHANGE, async {
+        let deadline = Instant::now() + EXCHANGE;
+        timeout_at(deadline, async {
             let mut socket = UnixStream::connect(SOCKET).await.map_err(|_| FAILED)?;
             let peer = Peer::authenticate(&socket)?;
             if peer.uid() != Ok(WORKER) {
@@ -38,7 +42,11 @@ impl Client {
             let Receipt::Closed { epoch } = read(&mut socket).await? else {
                 return Err(FAILED);
             };
-            if epoch.generation != 0 || epoch.session.is_nil() {
+            if epoch.generation != 0
+                || epoch.session.is_nil()
+                || peer.uid() != Ok(WORKER)
+                || Instant::now() >= deadline
+            {
                 return Err(FAILED);
             }
             Ok((
@@ -61,24 +69,16 @@ impl Client {
             return Err(FAILED);
         }
         self.valid = false;
-        let result = timeout(EXCHANGE, async {
+        let deadline = Instant::now() + EXCHANGE;
+        let result: Receipt = timeout_at(deadline, async {
             send(&mut self.socket, request).await?;
             read(&mut self.socket).await
         })
         .await
         .map_err(|_| FAILED)??;
         self.valid = self.peer.uid() == Ok(WORKER)
-            && match (&request, &result) {
-                (Request::Close { epoch }, Receipt::Closed { epoch: actual })
-                | (Request::Inspect { epoch }, Receipt::Status { epoch: actual, .. }) => {
-                    epoch == actual
-                }
-                (Request::Prepare { proof }, Receipt::Prepared { ticket })
-                | (Request::Submit { proof, .. }, Receipt::Installed { ticket, .. }) => {
-                    proof.ticket == *ticket
-                }
-                _ => false,
-            };
+            && Instant::now() < deadline
+            && result.current_for(request, boottime());
         self.valid.then_some(result).ok_or(FAILED)
     }
     pub async fn close(&mut self, epoch: Epoch) -> Result<(), &'static str> {

@@ -22,6 +22,7 @@ SUITES = [
     "network",
     "path_evidence",
     "policy",
+    "policy_budget",
     "profile",
     "provider",
     "readback",
@@ -95,6 +96,7 @@ NFT_EXAMPLES = [
         "readback": ["tests/fixtures/closed.json"],
         "native_lease": NFT_EXAMPLES,
         "native_policy": NFT_EXAMPLES,
+        "policy_budget": NFT_EXAMPLES + ["tests/support/scale.rs"],
         "recovery_handshake": NFT_EXAMPLES,
         "transport_dispatch": NFT_EXAMPLES,
         "native_routes": [

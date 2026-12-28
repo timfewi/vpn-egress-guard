@@ -3,7 +3,7 @@ use std::{process::Stdio, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     process::Command,
-    time::timeout,
+    time::{Instant, timeout_at},
 };
 
 pub(crate) enum Failure {
@@ -21,6 +21,9 @@ pub(crate) async fn invoke(
 ) -> Result<Vec<u8>, Failure> {
     const LIMIT: u64 = 512 * 1024;
     use Failure::{Finished, Unconfirmed};
+    // Include synchronous spawn. A timer alone is insufficient if the
+    // runtime polls an already-ready operation after the deadline.
+    let deadline = Instant::now() + budget;
     let mut child = command
         .args(args)
         .env_clear()
@@ -31,9 +34,12 @@ pub(crate) async fn invoke(
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| Finished)?;
-    let mut writer = child.stdin.take().ok_or(Unconfirmed)?;
-    let reader = child.stdout.take().ok_or(Unconfirmed)?;
     let operation = async {
+        if Instant::now() >= deadline {
+            return Err(());
+        }
+        let mut writer = child.stdin.take().ok_or(())?;
+        let reader = child.stdout.take().ok_or(())?;
         let mut out = Vec::new();
         let send = async {
             writer.write_all(input).await?;
@@ -47,12 +53,14 @@ pub(crate) async fn invoke(
         }
         Ok(out)
     };
-    if let Ok(Ok(out)) = timeout(budget, operation).await {
-        return Ok(out);
+    if let Ok(Ok(out)) = timeout_at(deadline, operation).await {
+        // wait() has confirmed exit, even if the result arrived too late.
+        return (Instant::now() < deadline).then_some(out).ok_or(Finished);
     }
+    let reap = Instant::now() + Duration::from_millis(150);
     let _ = child.start_kill();
-    match timeout(Duration::from_millis(150), child.wait()).await {
-        Ok(Ok(_)) => Err(Finished),
+    match timeout_at(reap, child.wait()).await {
+        Ok(Ok(_)) if Instant::now() < reap => Err(Finished),
         _ => Err(Unconfirmed),
     }
 }
