@@ -4,6 +4,12 @@
 
 The controller handles client requests, Tailscale LocalAPI preferences and external verification without `CAP_NET_ADMIN`. Only the isolated controller account should receive tunnel operator access. It remains trusted for provider evidence. The worker has `CAP_NET_ADMIN` but accepts only typed operations from the authenticated controller, not HTTP, shell commands or supplied rules. It independently checks the enabled profile, session, generation, attempt and path. Selection changes require confirmed closure first.
 
+**Why two representations.** Numeric JSON supports exact structural comparison
+but omits the socket cgroup hierarchy level. Require a complete numeric text
+listing bracketed by two policy-checked JSON readings. Only the same rule,
+order, slice and handle can supply the missing evidence. Reject either view
+alone, inconsistent brackets, unsupported formatting and late observations.
+
 **Why leases.** A permanent allow rule with a userspace watchdog could survive both processes. Instead, an atomic nftables update leases the tunnel index under rules that also constrain interface name and destinations. Count 10,000 ms from the oldest observation on `CLOCK_BOOTTIME`, not from installation. Reserve 2000 ms for writing and confirmation. The controller withholds another 500 ms for transit and resampling and rounds down to seconds. The worker checks remaining time again and verifies kernel expiry by readback. Pending checks never extend a lease. An ambiguous write means unknown, alarm and serialized closure retries.
 
 A single privileged daemon would simplify coordination but expose network administration to client and provider parsers. Trusting only the tunnel interface would miss exit changes on the same link. Even with checks targeted every three seconds, traffic can use a changed exit before detection and confirmed revocation. Short leases trade availability during slow checks for bounded residual access only while the base rules and kernel timer remain intact.

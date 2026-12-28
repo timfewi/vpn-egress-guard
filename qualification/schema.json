@@ -175,9 +175,9 @@
         "wall_ms": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
         "peak_rss_kib": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
         "tree_kib": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
-        "suites": {"const": 18},
-        "cargo_passed": {"const": 84},
-        "bazel_passed": {"const": 84},
+        "suites": {"const": 19},
+        "cargo_passed": {"const": 91},
+        "bazel_passed": {"const": 91},
         "skipped": {"const": 0},
         "sha256": {"$ref": "#/$defs/digest"},
         "members": {"$ref": "#/$defs/members"}

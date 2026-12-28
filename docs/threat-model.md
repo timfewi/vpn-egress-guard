@@ -24,6 +24,12 @@ IP observation, authenticated transport, matching relay, both address families,
 resolver attribution and route agreement. Even consistent observations depend
 on the trustworthiness of those services and the TLS trust roots.
 
+Trust the pinned nft executable and kernel to report the same namespace
+faithfully. JSON and text are complementary representations, not independent
+trust roots. Matching handles and ordered rows detect visible replacement
+across the bracket, not handle reuse, a change restored between samples or
+mutation after the last read. A second firewall owner remains unsupported.
+
 IPv6 neighbour discovery is a packet-shape exception, **not** a kernel UID
 attestation. The output hook cannot reliably attribute socketless ND to a
 principal. The exception only admits solicitation or advertisement with code

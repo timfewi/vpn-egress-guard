@@ -1,5 +1,6 @@
-//! Pure nft JSON readback. Derive a second, structural representation from the
+//! Pure nft readback. Derive a second, structural representation from the
 //! typed policy. Neither the submitted text nor an earlier listing defines it.
+mod listing;
 use crate::{
     domain::{
         address::{ALLOW6, DENY4, DENY6},
@@ -15,6 +16,12 @@ use std::collections::BTreeSet;
 type Result<T> = std::result::Result<T, &'static str>;
 pub(super) const TABLE: &str = "vpn_guard";
 const VERSION: &str = "1.1.7";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Dialect {
+    Structural,
+    Native,
+}
 
 pub struct View {
     // Preserve row and handle continuity after installation, not across resets.
@@ -35,6 +42,21 @@ fn prefix(cidr: &str) -> Value {
 fn prefixes(list: &[&str]) -> Value {
     json!({"set":list.iter().map(|s|prefix(s)).collect::<Vec<_>>()})
 }
+fn denied(v6: bool, dialect: Dialect) -> Value {
+    if v6 {
+        return prefixes(DENY6);
+    }
+    // Exactly two aligned halves of 224/3. Never truncate a changed policy
+    // or normalize arbitrary ranges, overlapping members or reordered sets.
+    if dialect == Dialect::Native
+        && let Some(rest) = DENY4.strip_suffix(&["224.0.0.0/4", "240.0.0.0/4"])
+    {
+        let mut merged = rest.to_vec();
+        merged.push("224.0.0.0/3");
+        return prefixes(&merged);
+    }
+    prefixes(DENY4)
+}
 fn meta(key: &str) -> Value {
     json!({"meta":{"key":key}})
 }
@@ -44,7 +66,7 @@ fn field(protocol: &str, field: &str) -> Value {
 
 /// One exact encoding per selector, including comparison direction. Whole-tree
 /// equality rejects unknown fields even inside nested operands and verdicts.
-fn expressions(rule: Rule) -> Vec<Value> {
+fn expressions(rule: Rule, dialect: Dialect) -> Vec<Value> {
     let mut out = Vec::new();
     let mut test = |left: Value, op: &str, right: Value| {
         out.push(json!({"match":{"op":op,"left":left,"right":right}}));
@@ -68,11 +90,13 @@ fn expressions(rule: Rule) -> Vec<Value> {
                 "vpntransport.slice"
             };
             test(meta("skuid"), "==", json!(0));
-            test(
-                json!({"socket":{"key":"cgroupv2","level":1}}),
-                "==",
-                json!(slice),
-            );
+            let socket = match dialect {
+                Dialect::Structural => json!({"socket":{"key":"cgroupv2","level":1}}),
+                // Native JSON cannot prove the level. Only observe() can
+                // return this image, after checking the exact text witness.
+                Dialect::Native => json!({"socket":{"key":"cgroupv2"}}),
+            };
+            test(socket, "==", json!(slice));
         }
     }
     let destination = || field(if rule.v6 { "ip6" } else { "ip" }, "daddr");
@@ -92,11 +116,7 @@ fn expressions(rule: Rule) -> Vec<Value> {
             if rule.v6 {
                 test(destination(), "==", prefix(ALLOW6));
             }
-            test(
-                destination(),
-                "!=",
-                prefixes(if rule.v6 { DENY6 } else { DENY4 }),
-            );
+            test(destination(), "!=", denied(rule.v6, dialect));
         }
     }
     match rule.flow {
@@ -104,8 +124,12 @@ fn expressions(rule: Rule) -> Vec<Value> {
         Flow::Udp(port) => test(field("udp", "dport"), "==", json!(port)),
         Flow::SshReply => {
             test(field("tcp", "sport"), "==", json!(22));
-            test(json!({"ct":{"key":"direction"}}), "==", json!("reply"));
-            test(json!({"ct":{"key":"state"}}), "in", json!("established"));
+            let (reply, established) = match dialect {
+                Dialect::Structural => (json!("reply"), json!("established")),
+                Dialect::Native => (json!(1), json!(2)),
+            };
+            test(json!({"ct":{"key":"direction"}}), "==", reply);
+            test(json!({"ct":{"key":"state"}}), "in", established);
         }
         Flow::NeighbourDiscovery => {
             test(field("ip6", "hoplimit"), "==", json!(255));
@@ -155,9 +179,12 @@ fn element(value: &Value) -> Result<Entry> {
     })
 }
 
-/// Read an inert image. Headerless images are useful for inspecting structural
-/// fixtures, but cannot establish a live baseline (see `closed`).
+/// Inert structural examples only, never a live baseline.
 pub fn parse(bytes: &[u8], links: Option<&Links>) -> Result<View> {
+    decode(bytes, links, Dialect::Structural)
+}
+
+fn decode(bytes: &[u8], links: Option<&Links>, dialect: Dialect) -> Result<View> {
     let mut data = unique_json(bytes).map_err(|_| FAILED)?;
     let root = data
         .as_object_mut()
@@ -236,7 +263,7 @@ pub fn parse(bytes: &[u8], links: Option<&Links>) -> Result<View> {
                 let rule = *expected.get(count).ok_or(FAILED)?;
                 let comment = format!("guard-{count}");
                 count += 1;
-                json!({"family":"inet","table":TABLE,"chain":"output","comment":comment,"expr":expressions(rule)})
+                json!({"family":"inet","table":TABLE,"chain":"output","comment":comment,"expr":expressions(rule, dialect)})
             }
             _ => return Err(FAILED),
         };
@@ -258,10 +285,32 @@ pub fn parse(bytes: &[u8], links: Option<&Links>) -> Result<View> {
     })
 }
 
-/// The sole installation barrier for the guard, worker reset and offline oracle.
+/// Legacy, single-image structural comparison for offline callers only.
 pub fn closed(bytes: &[u8], links: Option<&Links>) -> Result<View> {
     let view = parse(bytes, links)?;
     (view.identified && view.entry.is_none())
         .then_some(view)
         .ok_or(FAILED)
+}
+
+/// The live barrier. A full, ordered companion listing must be bracketed by
+/// two independently valid JSON readings of the same identified closed base.
+pub fn observe(
+    before: &[u8],
+    listing: &[u8],
+    after: &[u8],
+    links: Option<&Links>,
+    continuity: bool,
+) -> Result<View> {
+    if !continuity {
+        return Err(FAILED);
+    }
+    let first = decode(before, links, Dialect::Native)?;
+    let last = decode(after, links, Dialect::Native)?;
+    if !first.identified || !first.same_base(&last) || first.entry.is_some() || last.entry.is_some()
+    {
+        return Err(FAILED);
+    }
+    listing::verify(listing, &last)?;
+    Ok(last)
 }

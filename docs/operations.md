@@ -11,7 +11,7 @@ or physically and use the independent console. Do not remove the filter.
 | Review area | Starting points | What to check |
 | --- | --- | --- |
 | Authority and compatibility | [Source map](architecture.md#source-map), [behavior matrix](migration.md), [decision](decisions/0003-boundaries.md) | One package, seven module roots, three executables, v1 control and separate research view. Only the guard or worker may own the writer, never both. |
-| Closed policy | [Network contract](network-policy.md), `tests/readback.rs` | The first image must match intended ordered predicates, not just labels. Numeric lease expiry and ND shape need real packet confirmation. |
+| Closed policy | [Network contract](network-policy.md), `tests/readback.rs`, `tests/native_policy.rs` | Match the intended ordered predicates and same-handle socket levels across both representations. Timer and ND behavior need real packet confirmation. |
 | Revocation | [Worker traces](worker.md), [commands](status.md), `tests/lifecycle.rs` | Lock wins admission over normal work. Reap or fence helpers. No automatic replay, even after interrupted removal. Unknown is not locked. |
 | Effective path | [Provider](provider.md), [privacy](privacy.md), `tests/path_evidence.rs` | Compare complete dual-stack rules and tables, effective UID paths, resolver and exit identity around observations. One static namespace only. |
 | Installation and qualification | [Exact staging](installation.md), [packet lab](../qualification/README.md), [evidence gate](qualification.md) | Verify opt bytes through unit projection and installed state. Keep Cargo development, lab wiring and real host approvals separate. |
@@ -28,7 +28,7 @@ git rev-parse HEAD 'HEAD^{tree}'
 nix develop --no-update-lock-file --command bash ci/check.sh
 ```
 
-Require clean status, 18 matching integration suites and 84 named passes per
+Require clean status, 19 matching integration suites and 91 named passes per
 runner, no skips, the offline examples, and a checked unsigned archive. Stop
 on any mismatch. After preparation, to repeat individual checks **offline**
 enter `nix develop --offline --no-update-lock-file` and run:
@@ -107,10 +107,11 @@ vpnctl --json status
   file ownership, digests and startup ordering against the reviewed projection.
   Base before guard before network producers. A missing profile must prevent
   selection, not remove the base. Invalid wiring must not start producers.
-* On the isolated console an authorized administrator can read
+* On the isolated console an authorized administrator can bracket
+  `nft -a -n list table inet vpn_guard` with two reads of
   `nft -a -j -n list table inet vpn_guard`. Compare the complete ordered
-  [policy](network-policy.md), handles and empty lease when closed. A matching
-  count alone is insufficient. Compare `ip -j -d link show`, `ip -j -4 rule show`,
+  [policy](network-policy.md), handles, level-one slices and empty lease when
+  closed. A matching count alone is insufficient. Compare `ip -j -d link show`, `ip -j -4 rule show`,
   `ip -j -4 route show table all` and their IPv6 equivalents with the qualified
   [topology](provider.md#which-paths-are-observed). Check both UID lookups,
   resolver identity and event continuity. A lookup is not a packet observation.

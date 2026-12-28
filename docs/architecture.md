@@ -145,8 +145,11 @@ sequenceDiagram
 ## Review boundaries after integration
 
 * `domain::policy` supplies the classifier and the inert renderer. At reset,
-  `enforcement::readback` reconstructs expected ordered JSON from policy, not
-  from the renderer or the first listing. Later audits also check continuity.
+  `enforcement::nft::Filter` obtains JSON, text and JSON in sequence under
+  the writer fence. `enforcement::readback::observe` checks the ordered
+  predicates against policy, binds the missing cgroup level to the handle
+  in the text and rejects change across the reads. The inert single-image
+  comparison never establishes a baseline. Later audits also check continuity.
   This catches serialization and readback drift, not a mistake shared by the
   policy itself. [Real packets](network-policy.md) must test those assumptions.
 * `controller::scheduler` admits locks ahead of ready work, interrupts reads

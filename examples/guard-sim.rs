@@ -228,12 +228,22 @@ fn run(input: Input) -> Result<Value, ()> {
 fn readback_request(bytes: &[u8]) -> Option<bool> {
     let mut request = unique_json(bytes).ok()?;
     let fields = request.as_object_mut()?;
-    if fields.len() != 3 || !fields.get("links")?.is_object() {
+    if !fields.get("links")?.is_object() {
         return None;
     }
     let links: Links = serde_json::from_value(fields.remove("links")?).ok()?;
     let image = serde_json::to_vec(fields.get("image")?).ok()?;
-    Some(readback::closed(&image, Some(&links)).is_ok())
+    match fields.get("kind")?.as_str()? {
+        "readback" if fields.len() == 2 => Some(readback::closed(&image, Some(&links)).is_ok()),
+        "nft_observation" if fields.len() == 5 && fields.get("lease")?.is_null() => {
+            let listing = fields.get("listing")?.as_str()?.as_bytes();
+            let continuity = fields.get("continuity")?.as_bool()?;
+            // Offline continuity represents the bracketing read. The live
+            // adapter always obtains two separate images itself.
+            Some(readback::observe(&image, listing, &image, Some(&links), continuity).is_ok())
+        }
+        _ => None,
+    }
 }
 
 fn main() -> ExitCode {
@@ -249,7 +259,9 @@ fn main() -> ExitCode {
     }
     // The first pass is only for routing. Never use a lossy Value to decide
     // acceptance: reparse original bytes and reject duplicate nested fields.
-    if serde_json::from_slice::<Value>(&bytes).is_ok_and(|v| v["kind"] == "readback") {
+    if serde_json::from_slice::<Value>(&bytes)
+        .is_ok_and(|v| matches!(v["kind"].as_str(), Some("readback" | "nft_observation")))
+    {
         println!("{}", readback_request(&bytes).unwrap_or(false));
         return ExitCode::SUCCESS;
     }

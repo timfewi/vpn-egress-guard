@@ -71,23 +71,44 @@ These are offline design constraints, not evidence of kernel packet behavior.
 
 ## Independent installation barrier
 
-The worker replaces only `inet vpn_guard` in a single batch. It then asks the
-pinned nftables 1.1.7 for `-a -j -n list table inet vpn_guard` (schema 1).
-Success requires a complete bounded listing, not a process exit code or a hash
-of whatever came back. `enforcement/readback.rs` maps policy rows directly to
+The guard and worker each replace only `inet vpn_guard` in a single batch.
+Under exclusive ownership, reset and inspection require **three** successful
+reads with pinned nftables 1.1.7: `-a -j -n list table inet vpn_guard`
+(schema 1), `-a -n list table inet vpn_guard`, then repeat the JSON read.
+Neither a process exit code nor a hash of the first image is sufficient.
+`enforcement/readback.rs` maps policy rows directly to
 ordered JSON matches, independently of `enforcement/render.rs`. It compares
 names, families, drop chains at priority 10, timeout set, output expressions,
 labels and final accept. There is no implicit accept or forward exception.
-No wiring means the same drop chains and set but **zero** rules. Installation
+No wiring means the same drop chains and set but **zero** rules. Base installation
 requires an empty or absent element list. No identified baseline means no grant.
 
-* Limit 512 KiB, integer-only, no duplicate keys at any depth, unknown fields,
-  unrecognized operators, aliases, expression reordering or extra rows. JSON
-  whitespace and object key ordering do not matter. Release nickname is
+* Limit each view to 512 KiB. Require integer-only JSON. Reject duplicate keys
+  at any depth, unknown fields, unrecognized operators, aliases, expression
+  reordering or extra rows. JSON whitespace and object key ordering do not
+  matter. Release nickname is
   informational. Handles must be positive, unique by kind and stable in later
   listings. An explicit reset establishes new handles after a fresh full check.
   The structural parser can inspect headerless test fragments, but they cannot
-  establish or match a live baseline.
+  establish or match a live baseline. Compare both identified bases, including
+  handles, row by row. For recovery require integer direction `== 1` and state
+  `in 2`. Only the aligned last two IPv4 exclusions, `224.0.0.0/4` and
+  `240.0.0.0/4`, are coalesced to `224.0.0.0/3`. This covers the same final
+  one-eighth of the space. Require every other prefix in order.
+* Match the complete ASCII text against the validated JSON: table, set,
+  output chain and rules, then empty forward chain, including declarations,
+  braces, comments and corresponding handles. JSON omits the cgroup level.
+  Require `socket cgroupv2 level 1` with the expected quoted slice at the
+  exact position on each applicable line. Require `ct direction 1 ct state 0x2`
+  on the recovery rows. Ignore only blank lines and leading or trailing spaces
+  and tabs. A substring, adjacent rule or comment cannot supply a selector.
+* At 150 ms per command, a reset plus three reads budgets 600 ms, inspection
+  alone 450 ms. A failed command may take another 150 ms to reap. Do not
+  abandon a helper to meet the aggregate deadline. Check elapsed boot and
+  awake clock continuity and require completion strictly before 2,000 ms.
+  A partial or contradictory read means unknown, not confirmed closure.
+  This is not an atomic snapshot. A change and restoration between samples
+  or a change after the last read can evade detection.
 * Only the single lease element varies. Index must exceed 1. Timeout and
   positive remaining lifetime are a pair, not independently guessed. Accept
   1 through 8 whole seconds (allow 1000 ms error either way) or whole seconds
@@ -99,12 +120,19 @@ requires an empty or absent element list. No identified baseline means no grant.
   pinned system before enabling. Never compensate for a discrepancy by adding
   time. Unexpected output is enforcement unknown and requires reconciliation.
 
-`tests/fixtures/closed.json` is a synthetic, separately constructed numeric
-listing for the documented dual-stack inventory, not a capture. It also names
-the test wiring. Run `cargo run --locked --offline --quiet --example guard-sim
+`tests/fixtures/closed.json` is a synthetic structural example with explicit
+socket levels, symbolic conntrack values and unmerged exclusions. It is not
+a native observation. Run `cargo run --locked --offline --quiet --example guard-sim
 < tests/fixtures/closed.json` in the development shell. Expect `true`, or
 `false` after changing any selector. This operation only decodes stdin. It
 cannot invoke nft. Compare the synthetic dialect against actual listings,
 including empty, active and expiring sets, cgroup values, conntrack direction,
 ND and legitimate control traffic in the isolated lab. A difference blocks
 qualification, even if the two offline builds agree.
+
+For a closed numeric replay, supply `guard-sim` one JSON object with exactly
+`kind: "nft_observation"`, `links` (wiring), `image` (native JSON), `listing`
+(companion text), `continuity: true` and `lease: null`. The offline bracket uses
+the supplied image twice. A mismatch or lost continuity returns `false`.
+See `tests/support/nft.rs` and `tests/fixtures/native.nft` for an independent
+synthetic example. Neither operation grants access or reads the host.

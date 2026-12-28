@@ -16,6 +16,7 @@ SUITES = [
     "ipc",
     "lease",
     "lifecycle",
+    "native_policy",
     "network",
     "path_evidence",
     "policy",
@@ -80,6 +81,11 @@ rust_binary(
     compile_data = {
         "profile": ["examples/profile.example.toml"],
         "readback": ["tests/fixtures/closed.json"],
+        "native_policy": [
+            "tests/support/nft.rs",
+            "tests/fixtures/closed.json",
+            "tests/fixtures/native.nft",
+        ],
         "network": ["tests/fixtures/topology.json"],
         "path_evidence": ["tests/fixtures/topology.json"],
         "lease": ["examples/evidence.json"],
