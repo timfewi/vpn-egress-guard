@@ -141,6 +141,50 @@ async fn stalled_observer_cannot_hold_verification() {
 }
 
 #[tokio::test]
+async fn automatic_verification_rejects_a_new_id_even_with_the_same_relay_label() {
+    struct Automatic(AtomicU8);
+    impl Local for Automatic {
+        async fn exchange(&self, action: Action) -> Result<Vec<u8>, &'static str> {
+            let id = if self.0.load(Ordering::SeqCst) == 0 {
+                "node1"
+            } else {
+                "node2"
+            };
+            let reply = match action {
+                Action::Status => json!({
+                    "Version":"1.106.5", "BackendState":"Running",
+                    "Peer":{"key":{"ID":id,"DNSName":"r-a.mullvad.ts.net.",
+                        "Online":true,"ExitNodeOption":true}},
+                    "ExitNodeStatus":{"ID":id,"Online":true}
+                }),
+                Action::Prefs => json!({
+                    "ExitNodeID":id, "AutoExitNode":"any", "ExitNodeIP":"",
+                    "ExitNodeAllowLANAccess":false, "CorpDNS":true
+                }),
+                Action::Patch(_) => panic!("read-only verification"),
+            };
+            Ok(reply.to_string().into_bytes())
+        }
+    }
+
+    let api = Automatic(AtomicU8::new(0));
+    let paths = Paths(AtomicU8::new(0));
+    let intent = Intent::Auto;
+    let before = provider::snapshot(&api, &paths, &intent).await.unwrap();
+    for changed in [false, true] {
+        api.0.store(u8::from(changed), Ordering::SeqCst);
+        let web = Service {
+            damage: "",
+            nonces: Mutex::default(),
+        };
+        let (_, facts) = provider::inspect(&api, &paths, &intent, &web, &before)
+            .await
+            .unwrap();
+        assert_eq!(facts.evidence(12, 12, 100).agrees(), !changed);
+    }
+}
+
+#[tokio::test]
 async fn actual_http_codec_limits_chunked_failed_and_malformed_replies() {
     for (reply, success) in [
         (

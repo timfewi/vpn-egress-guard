@@ -7,6 +7,7 @@ use vpn_egress_guard::{
 
 struct Fake {
     status: Vec<u8>,
+    patch: Value,
     prefs: Value,
     calls: Mutex<Vec<&'static str>>,
 }
@@ -23,13 +24,13 @@ fn prefs(auto: bool) -> Value {
     let mut value = json!({"CorpDNS":true,"ExitNodeAllowLANAccess":false,"ExitNodeIP":"","ExitNodeID":"fixture7"});
     if auto {
         value["AutoExitNode"] = json!("any");
-        value["ExitNodeID"] = json!("auto:any");
     }
     value
 }
 fn fake(data: Value, auto: bool) -> Fake {
     Fake {
         status: data.to_string().into_bytes(),
+        patch: prefs(auto),
         prefs: prefs(auto),
         calls: Mutex::default(),
     }
@@ -62,7 +63,7 @@ impl Local for Fake {
                         "AutoExitNodeSet": automatic, "ExitNodeAllowLANAccessSet": true
                     })
                 );
-                Ok(prefs(automatic).to_string().into_bytes())
+                Ok(self.patch.to_string().into_bytes())
             }
         }
     }
@@ -177,6 +178,73 @@ async fn automatic_requires_trusted_offer_and_online_match() {
         let mut data = report();
         data[key] = value;
         assert!(current(&fake(data, true), &Intent::Auto).await.is_err());
+    }
+}
+
+#[tokio::test]
+async fn automatic_snapshot_requires_the_resolved_online_offer() {
+    let mut status = report();
+    status["Version"] = json!("1.106.5");
+    status["Peer"]["alternate"] = json!({
+        "ID":"fixture8", "DNSName":"lake-8.mullvad.ts.net.",
+        "Online":true, "ExitNodeOption":true
+    });
+    for (target, ok) in [
+        ("fixture7", true),
+        ("fixture8", false),
+        ("auto:any", false),
+        ("", false),
+        ("unknown", false),
+    ] {
+        let mut api = fake(status.clone(), true);
+        api.prefs["ExitNodeID"] = json!(target);
+        assert_eq!(current(&api, &Intent::Auto).await.is_ok(), ok, "{target}");
+    }
+    for (key, value) in [
+        ("Online", json!(false)),
+        ("Expired", json!(true)),
+        ("ExitNodeOption", json!(false)),
+        ("DNSName", json!("lake-9.example.org.")),
+    ] {
+        let mut data = status.clone();
+        data["Peer"]["slot"][key] = value;
+        let api = fake(data, true);
+        assert!(current(&api, &Intent::Auto).await.is_err());
+        assert!(apply(&api, &Intent::Auto, None).await.is_err());
+    }
+}
+
+#[tokio::test]
+async fn automatic_preferences_may_resolve_but_must_not_change_a_resolved_target() {
+    let mut status = report();
+    status["Version"] = json!("1.106.5");
+    status["Peer"]["alternate"] = json!({
+        "ID":"fixture8", "DNSName":"lake-8.mullvad.ts.net.",
+        "Online":true, "ExitNodeOption":true
+    });
+    for (patch, readback, ok) in [
+        ("", "auto:any", true),
+        ("auto:any", "auto:any", true),
+        ("auto:any", "fixture7", true),
+        ("", "fixture7", true),
+        ("fixture7", "fixture7", true),
+        ("fixture7", "fixture8", false),
+        ("fixture7", "", false),
+        ("fixture7", "auto:any", false),
+        ("unknown", "fixture7", false),
+        ("auto:any", "unknown", false),
+    ] {
+        let mut api = fake(status.clone(), true);
+        api.patch["ExitNodeID"] = json!(patch);
+        api.prefs["ExitNodeID"] = json!(readback);
+        assert_eq!(
+            apply(&api, &Intent::Auto, None).await.is_ok(),
+            ok,
+            "{patch} -> {readback}"
+        );
+        if ok && readback != "fixture7" {
+            assert!(current(&api, &Intent::Auto).await.is_err());
+        }
     }
 }
 

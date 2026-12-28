@@ -212,15 +212,39 @@ struct Preferences {
     mode: String,
 }
 
+impl Preferences {
+    fn unresolved(&self) -> bool {
+        matches!(self.target.as_str(), "" | "auto:any")
+    }
+}
+
+#[derive(Clone, Copy)]
+enum AutoTarget<'a> {
+    // The preference change can precede automatic resolution. Neither
+    // acknowledgement is evidence that the tunnel is ready.
+    Selection(&'a [Exit]),
+    // An active observation always needs the exact eligible, online ID.
+    Active(&'a Exit),
+}
+
 async fn checked_prefs(
     api: &impl Local,
     action: Action,
     intent: &Intent,
+    auto: AutoTarget<'_>,
 ) -> Result<Preferences, &'static str> {
     let prefs: Preferences = fetch(api, action).await?;
     let consistent = match intent {
         Intent::Pinned(id) => prefs.target == *id && prefs.mode.is_empty(),
-        Intent::Auto => prefs.mode == "any" && matches!(prefs.target.as_str(), "" | "auto:any"),
+        Intent::Auto => {
+            prefs.mode == "any"
+                && match auto {
+                    AutoTarget::Selection(exits) => {
+                        prefs.unresolved() || exits.iter().any(|e| e.id == prefs.target)
+                    }
+                    AutoTarget::Active(exit) => prefs.target == exit.id,
+                }
+        }
     };
     if !consistent || prefs.lan || !prefs.managed_dns || !prefs.address.is_empty() {
         return Err("unsafe exit preferences");
@@ -240,10 +264,11 @@ pub async fn current(api: &impl Local, intent: &Intent) -> Result<Selected, &'st
         .into_iter()
         .find(|e| e.id == active.stable)
         .ok_or(UNAVAILABLE)?;
+    let prefs = checked_prefs(api, Action::Prefs, intent, AutoTarget::Active(&exit)).await?;
     Ok(Selected {
         exit,
         version: data.version,
-        prefs: checked_prefs(api, Action::Prefs, intent).await?,
+        prefs,
     })
 }
 
@@ -272,8 +297,12 @@ pub async fn apply_if(
     if !eligible || !still_authorized() {
         return Err(UNAVAILABLE);
     }
-    checked_prefs(api, Action::Patch(intent.clone()), intent).await?;
-    checked_prefs(api, Action::Prefs, intent).await?;
+    let target = AutoTarget::Selection(&exits);
+    let applied = checked_prefs(api, Action::Patch(intent.clone()), intent, target).await?;
+    let confirmed = checked_prefs(api, Action::Prefs, intent, target).await?;
+    if !applied.unresolved() && applied.target != confirmed.target {
+        return Err(UNAVAILABLE);
+    }
     Ok(())
 }
 

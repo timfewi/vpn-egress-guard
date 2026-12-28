@@ -29,6 +29,15 @@ closed. There is no raw API forwarding.
   successful PATCH is insufficient. Read preferences back separately. Never
   silently substitute another peer for a pin. Automatic selection can choose
   an ineligible peer, which cannot receive a grant.
+* With `AutoExitNode` set to `any`, an empty `ExitNodeID` or `auto:any`
+  can acknowledge a pending selection. Both leave the guard closed. A
+  resolved ID must belong to the eligible catalog and stay unchanged from
+  the PATCH result to the preference read. A pending ID can resolve during
+  that interval. For each verification snapshot, require the resolved ID
+  to equal the online `ExitNodeStatus.ID` and match an eligible peer.
+  A matching relay label alone cannot identify the selected node. See
+  [Tailscale's preference model](https://github.com/tailscale/tailscale/blob/v1.106.5/ipn/prefs.go)
+  and [selection logic](https://github.com/tailscale/tailscale/blob/v1.106.5/ipn/ipnlocal/local.go).
 * Around each check compare the online selected ID, directory key and canonical label,
   preferences, supported version, effective paths and resolver. A change
   invalidates the snapshot, including a change between two eligible exits.

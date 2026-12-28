@@ -12,6 +12,21 @@ checks its identity, routes, public IPv4 and IPv6 addresses and DNS attribution.
 A separate worker owns short nftables grants. It is not a VPN implementation,
 an anonymity guarantee or a general firewall.
 
+## Before using a live connection
+
+The offline examples need no subscription. The only supported live profile
+requires [Tailscale's paid Mullvad add-on](https://tailscale.com/docs/features/exit-nodes/mullvad-exit-nodes).
+The guard includes no VPN access. Personal, noncommercial use with a VPN
+you pay for is an intended use. A subscription does not give the provider
+permission to integrate the guard into a commercial product.
+
+Verification contacts Mullvad and ipify even while ordinary applications
+are blocked. At the three-second target, full checks would generate about
+220 HTTPS requests per minute, plus DNS lookups. The addresses, timing and
+random challenge names can be correlated. Read the [privacy details](docs/privacy.md)
+before considering a live setup. Provider approval and host qualification
+remain outstanding.
+
 ## Five-minute tour after toolchain preparation
 
 Start in a fresh clone on x86_64 Linux with Git and Nix (flakes and nix-command
@@ -41,7 +56,7 @@ exit successfully. Malformed input fails without echoing its contents.
 An offline result **cannot authorize traffic**. Even fresh evidence may have
 no time left for a safe write. Run `ci/check.sh` in the shell for both
 builds, per-suite test comparison, linting, inert host evaluation and unsigned
-archive checks. The current inventory is 21 suites and 109 cases per runner.
+archive checks. The current inventory is 21 suites and 112 cases per runner.
 
 ## Review or operate
 
