@@ -51,8 +51,12 @@ def decode(raw):
         elif not quoted and byte in b']}':
             depth -= 1
             require(depth >= 0)
-    return json.loads(raw.decode('utf-8'), object_pairs_hook=unique,
-                      parse_float=invalid_number, parse_constant=invalid_number)
+    return json.loads(
+        raw.decode('utf-8'),
+        object_pairs_hook=unique,
+        parse_float=invalid_number,
+        parse_constant=invalid_number,
+    )
 
 
 def read(path):
@@ -77,22 +81,35 @@ def shape(schema, rule, value):
     # must not silently become no-ops. In particular, true is NOT integer 1.
     rule = resolve(schema, rule)
     if 'const' in rule:
-        require(list(rule) == ['const'] and type(value) is type(rule['const'])
-                and value == rule['const'])
+        require(
+            list(rule) == ['const']
+            and type(value) is type(rule['const'])
+            and value == rule['const']
+        )
     elif rule['type'] == 'integer':
-        require(rule.keys() == {'type', 'minimum', 'maximum'} and type(value) is int
-                and rule['minimum'] <= value <= rule['maximum'])
+        require(
+            rule.keys() == {'type', 'minimum', 'maximum'}
+            and type(value) is int
+            and rule['minimum'] <= value <= rule['maximum']
+        )
     elif rule['type'] == 'string':
-        require(rule.keys() == {'type', 'pattern'} and type(value) is str
-                and re.fullmatch(rule['pattern'], value))
+        require(
+            rule.keys() == {'type', 'pattern'}
+            and type(value) is str
+            and re.fullmatch(rule['pattern'], value)
+        )
     else:
         keys = {'type', 'required', 'properties', 'additionalProperties'}
         if rule is schema:
             keys.update(('$schema', '$defs'))
-        require(rule.keys() == keys and rule['type'] == 'object' and type(value) is dict
-                and rule['additionalProperties'] is False
-                and rule['required'] == list(rule['properties'])
-                and value.keys() == rule['properties'].keys())
+        require(
+            rule.keys() == keys
+            and rule['type'] == 'object'
+            and type(value) is dict
+            and rule['additionalProperties'] is False
+            and rule['required'] == list(rule['properties'])
+            and value.keys() == rule['properties'].keys()
+        )
         for key, child in rule['properties'].items():
             shape(schema, child, value[key])
 
@@ -108,12 +125,31 @@ def canonical(obj):
 def checkout():
     # Trusted clean local clone. Never pass a report field to Git, even as a ref.
     def git(*args):
-        return subprocess.check_output([
-            'git', '--no-optional-locks', '--no-lazy-fetch', '-c', 'core.fsmonitor=false',
-            '-c', 'core.hooksPath=/dev/null', *args], cwd=ROOT, timeout=4,
-            env={'PATH': os.environ['PATH'], 'GIT_CONFIG_NOSYSTEM': '1',
-                 'GIT_CONFIG_GLOBAL': '/dev/null', 'GIT_ALLOW_PROTOCOL': ''},
-            stderr=subprocess.DEVNULL).decode('ascii').strip()
+        return (
+            subprocess.check_output(
+                [
+                    'git',
+                    '--no-optional-locks',
+                    '--no-lazy-fetch',
+                    '-c',
+                    'core.fsmonitor=false',
+                    '-c',
+                    'core.hooksPath=/dev/null',
+                    *args,
+                ],
+                cwd=ROOT,
+                timeout=4,
+                env={
+                    'PATH': os.environ['PATH'],
+                    'GIT_CONFIG_NOSYSTEM': '1',
+                    'GIT_CONFIG_GLOBAL': '/dev/null',
+                    'GIT_ALLOW_PROTOCOL': '',
+                },
+                stderr=subprocess.DEVNULL,
+            )
+            .decode('ascii')
+            .strip()
+        )
 
     require(git('rev-parse', '--show-toplevel') == str(ROOT))
     require(not git('status', '--porcelain=v1', '--untracked-files=normal'))
@@ -125,20 +161,31 @@ def pinned(revision, tree):
         return digest((ROOT / name).read_bytes())
 
     locks = ('Cargo.lock', 'Cargo.Bazel.lock', 'MODULE.bazel.lock', 'flake.lock')
-    source = dict(revision=revision, tree=tree, target='x86_64-linux',
-                  version=tomllib.loads((ROOT / 'Cargo.toml').read_text())['package']['version'],
-                  locks={name: file(name) for name in locks})
-    integration = {name: file('nix/' + name) for name in
-                   ('artifact.nix', 'bundle.py', 'module.nix', 'units.nix')}
-    files = {str(p.relative_to(ROOT)): file(p) for p in (ROOT / 'systemd').rglob('*') if p.is_file()}
+    source = dict(
+        revision=revision,
+        tree=tree,
+        target='x86_64-linux',
+        version=tomllib.loads((ROOT / 'Cargo.toml').read_text())['package']['version'],
+        locks={name: file(name) for name in locks},
+    )
+    integration = {
+        name: file('nix/' + name)
+        for name in ('artifact.nix', 'bundle.py', 'module.nix', 'units.nix')
+    }
+    files = {
+        str(p.relative_to(ROOT)): file(p) for p in (ROOT / 'systemd').rglob('*') if p.is_file()
+    }
     files['policy/profile.example.toml'] = file('examples/profile.example.toml')
     lab_links = decode((ROOT / 'tests/fixtures/native.json').read_bytes())['links']
     return source, integration, files, digest(canonical(lab_links))
 
 
 def manifest(members):
-    return digest(''.join(f'{members[k]}  {k}\n' for k in sorted(members)
-                          if k != 'SHA256SUMS').encode('ascii'))
+    return digest(
+        ''.join(f'{members[k]}  {k}\n' for k in sorted(members) if k != 'SHA256SUMS').encode(
+            'ascii'
+        )
+    )
 
 
 def distinct(items):
@@ -154,25 +201,36 @@ def identities(record, pins):
     require(review['revision'] == source['revision'] and new['nar'] == old['nar'])
     for key in ('revision', 'sha256'):
         require(review[key] != old['review'][key])
-    require(new['generation'] != old['generation'] and review['members'] != old['review']['members'])
+    require(
+        new['generation'] != old['generation'] and review['members'] != old['review']['members']
+    )
     for pair in (new, old):
         item = pair['review']
         members = item['members']
         require(item['integration'] == integration and files.items() <= members.items())
         require(members['SHA256SUMS'] == manifest(members))
-        require(item['policy']['profile'] != files['policy/profile.example.toml']
-                and item['policy']['links'] != lab_links)
+        require(
+            item['policy']['profile'] != files['policy/profile.example.toml']
+            and item['policy']['links'] != lab_links
+        )
         for name, value in item['policy'].items():
             require(value != digest(name.encode()))  # inert Nix evaluation input
         for table in (members, item['policy'], pair['nar'], pair['rendered_units']):
             distinct(table.values())
     first, second = (record['builds'][key] for key in ('first', 'second'))
     for build in (first, second):
-        require(build['source'] == source and build['members'] == review['members']
-                and build['sha256'] == review['sha256'])
-    distinct(build[key] for build in (first, second) for key in ('builder', 'store', 'output', 'receipt'))
-    require(record['lab']['candidate'] == review['sha256']
-            and record['lab']['previous'] == old['review']['sha256'])
+        require(
+            build['source'] == source
+            and build['members'] == review['members']
+            and build['sha256'] == review['sha256']
+        )
+    distinct(
+        build[key] for build in (first, second) for key in ('builder', 'store', 'output', 'receipt')
+    )
+    require(
+        record['lab']['candidate'] == review['sha256']
+        and record['lab']['previous'] == old['review']['sha256']
+    )
     require(record['recovery']['restored_generation'] == old['generation'])
 
 
@@ -180,8 +238,9 @@ def interval(record, now):
     def date(value):
         return datetime.strptime(value, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=UTC)
 
-    start, end, review, expires = (date(record[k]) for k in
-                                   ('started_at', 'finished_at', 'reviewed_at', 'expires_at'))
+    start, end, review, expires = (
+        date(record[k]) for k in ('started_at', 'finished_at', 'reviewed_at', 'expires_at')
+    )
     require(start + timedelta(hours=2) <= end <= review <= now < expires)
     for build in record['builds'].values():
         built = date(build['built_at'])
@@ -193,33 +252,48 @@ def observations(record):
     evidence = [event['trace'] for event in record['timings'].values()]
     for phase in ('lab', 'hardware'):
         for case in record[phase]['cases'].values():
-            evidence.extend(case[key] for key in ('subject_capture', 'peer_capture', 'observations'))
+            evidence.extend(
+                case[key] for key in ('subject_capture', 'peer_capture', 'observations')
+            )
         for sample in record[phase]['endpoint_timings'].values():
             evidence.append(sample['trace'])
             reads = sample['json_before_ns'] + sample['text_ns'] + sample['json_after_ns']
             require(reads <= sample['bracket_ns'])
-            require(sample['mutation_ns'] + sample['bracket_ns'] <= sample['through_read_ns']
-                    < sample['total_ns'])  # validation after the final read
+            require(
+                sample['mutation_ns'] + sample['bracket_ns']
+                <= sample['through_read_ns']
+                < sample['total_ns']
+            )  # validation after the final read
     distinct(evidence)
     for event in record['timings'].values():
         origin = event['oldest_ms']
         ceiling = origin + 10_000
         error = event['error_ms']
-        require(origin < event['submission_ms'] <= event['effective_by_ms']
-                <= event['last_allowed_ms'] <= event['effective_expiry_ms']
-                <= event['confirmed_ms'] < event['through_ms'])
+        require(
+            origin
+            < event['submission_ms']
+            <= event['effective_by_ms']
+            <= event['last_allowed_ms']
+            <= event['effective_expiry_ms']
+            <= event['confirmed_ms']
+            < event['through_ms']
+        )
         require(origin <= event['detected_ms'] <= event['confirmed_ms'])
-        require(event['effective_expiry_ms'] + error <= ceiling
-                and event['confirmed_ms'] <= ceiling
-                and event['through_ms'] - error > ceiling)
+        require(
+            event['effective_expiry_ms'] + error <= ceiling
+            and event['confirmed_ms'] <= ceiling
+            and event['through_ms'] - error > ceiling
+        )
     costs = record['costs']
     for mode in ('locked', 'measured'):
         require(all(v <= costs['budget'][k] for k, v in costs[mode].items()))
     # One uninterrupted active hour, no manual probes. Allow one round
     # straddling a sample boundary. Six challenge names per complete round.
     complete = 3_600_000 // 3000 - 1
-    require(costs['measured']['https_per_hour'] >= complete * 11
-            and costs['measured']['dns_per_hour'] >= complete * 6)
+    require(
+        costs['measured']['https_per_hour'] >= complete * 11
+        and costs['measured']['dns_per_hour'] >= complete * 6
+    )
 
 
 def validate(report, pins, now):
@@ -241,6 +315,7 @@ def main(args):
     match args:
         case ['--self-test']:
             import runpy
+
             tests = runpy.run_path(str(ROOT / 'qualification/evidence_test.py'))
             tests['run'](sys.modules[__name__], schema)
         case ['check', path]:
@@ -253,6 +328,13 @@ def main(args):
 if __name__ == '__main__':
     try:
         main(sys.argv[1:])
-    except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError,
-            subprocess.SubprocessError):
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        OverflowError,
+        RecursionError,
+        subprocess.SubprocessError,
+    ):
         sys.exit('invalid or unavailable evidence')

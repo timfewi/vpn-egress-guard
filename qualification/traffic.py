@@ -69,6 +69,7 @@ if __name__ == '__main__':
         addresses = ['0.0.0.0', '::']
         if sys.argv[2] == 'peer':
             from wire import APP, BOOT, DNS, LAN, OTHER, TRANSPORT
+
             addresses = APP + BOOT + DNS + LAN + OTHER + TRANSPORT
         serve([int(p) for p in sys.argv[3:]], addresses)
     else:

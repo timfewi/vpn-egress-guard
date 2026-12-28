@@ -7,8 +7,11 @@ import subprocess
 import sys
 
 if __name__ == '__main__':
-    if (len(sys.argv) != 2 or not Path('/run/lab-wire').is_file()
-            or not Path(__file__).samefile('/etc/lab/listener.py')):
+    if (
+        len(sys.argv) != 2
+        or not Path('/run/lab-wire').is_file()
+        or not Path(__file__).samefile('/etc/lab/listener.py')
+    ):
         sys.exit('disposable guest only')
     sys.path.insert(0, '/etc/lab')  # Nix installs the scripts as separate symlinks.
 
@@ -21,10 +24,15 @@ TABLES = {'tcp': '00000000:0016', 'tcp6': '0' * 32 + ':0016'}
 
 def check(proof, slice_name, expected_exe):
     require(slice_name in SLICES)
-    require(type(expected_exe) is str and len(expected_exe) <= 1024
-            and expected_exe.isascii() and expected_exe.isprintable()
-            and expected_exe.startswith('/') and expected_exe.endswith('/sshd')
-            and not set(expected_exe.split('/')[1:]) & {'', '.', '..'})
+    require(
+        type(expected_exe) is str
+        and len(expected_exe) <= 1024
+        and expected_exe.isascii()
+        and expected_exe.isprintable()
+        and expected_exe.startswith('/')
+        and expected_exe.endswith('/sshd')
+        and not set(expected_exe.split('/')[1:]) & {'', '.', '..'}
+    )
     fields(proof, 'pid', 'start', 'exe', 'uids', 'slice', 'group', 'cgroup', 'tcp', 'tcp6')
     integer(proof['pid'], 2, 4194304)
     integer(proof['start'], 1)
@@ -61,22 +69,29 @@ def listening(lines, pid, targets):
 
 def service():
     keys = 'MainPID,Slice,ControlGroup,ActiveState,SubState,Id'
-    output = subprocess.check_output(['systemctl', 'show', '-p', keys, 'sshd.service'],
-                                     timeout=3, text=True)
+    output = subprocess.check_output(
+        ['systemctl', 'show', '-p', keys, 'sshd.service'], timeout=3, text=True
+    )
     unit = unique([line.split('=', 1) for line in output.splitlines()])
     fields(unit, *keys.split(','))
-    require(unit['Id'] == 'sshd.service' and unit['ActiveState'] == 'active'
-            and unit['SubState'] == 'running')
-    return dict(pid=integer(int(unit['MainPID']), 2, 4194304), slice=unit['Slice'],
-                group=unit['ControlGroup'])
+    require(
+        unit['Id'] == 'sshd.service'
+        and unit['ActiveState'] == 'active'
+        and unit['SubState'] == 'running'
+    )
+    return dict(
+        pid=integer(int(unit['MainPID']), 2, 4194304),
+        slice=unit['Slice'],
+        group=unit['ControlGroup'],
+    )
 
 
 def identity(proc):
     # Field 22, counting from state after the final ')' of comm.
     start = int((proc / 'stat').read_text().rsplit(')', 1)[1].split()[19])
     status = (proc / 'status').read_text().splitlines()
-    uid, = [line.split()[1:] for line in status if line.startswith('Uid:')]
-    group, = (proc / 'cgroup').read_text().splitlines()
+    (uid,) = [line.split()[1:] for line in status if line.startswith('Uid:')]
+    (group,) = (proc / 'cgroup').read_text().splitlines()
     return dict(start=start, uids=list(map(int, uid)), cgroup=group, exe=os.readlink(proc / 'exe'))
 
 

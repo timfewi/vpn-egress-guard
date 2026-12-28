@@ -41,7 +41,9 @@ class Experiment:
             if phase == 'install':
                 adapter.require(self.grant is None and type(seconds) is int and seconds in (3, 8))
                 index = socket.if_nametoindex('tailscale0')
-                self.grant = dict(index=index, seconds=seconds, submitted=start, oldest=oldest or start)
+                self.grant = dict(
+                    index=index, seconds=seconds, submitted=start, oldest=oldest or start
+                )
             lease = self.grant.copy()
             index = lease['index']
             lease['pre'] = capture.identity(index, phase == 'stale')
@@ -49,7 +51,9 @@ class Experiment:
             if phase == 'install':
                 adapter.require(adapter.elapsed(lease['oldest'], start) + seconds * 1000 <= 8000)
                 adapter.require(adapter.elapsed(start, capture.clock()) < 2000)
-                self.nft.batch(f'add element inet vpn_guard lease {{ {index} timeout {seconds}s }}\n')
+                self.nft.batch(
+                    f'add element inet vpn_guard lease {{ {index} timeout {seconds}s }}\n'
+                )
         if flush:
             self.nft.batch(FLUSH)
         before = self.nft.listing(False)
@@ -58,8 +62,16 @@ class Experiment:
         self.nft.finish_bracket()
         if lease:
             lease['post'] = capture.identity(index, phase == 'stale')
-        record = dict(phase=phase, lease=lease, start=start, before=before, listing=listing,
-                      after=after, continuity=capture.quiet(monitor), end=capture.clock())
+        record = dict(
+            phase=phase,
+            lease=lease,
+            start=start,
+            before=before,
+            listing=listing,
+            after=after,
+            continuity=capture.quiet(monitor),
+            end=capture.clock(),
+        )
         print(json.dumps(record), file=self.trace, flush=True)
         previous = self.readings[-1][1] if self.readings else None
         reading = adapter.check(record, self.policy, previous)
@@ -137,9 +149,19 @@ def expiry(exp, monitor):
         sock.close()
     elapsed = now() - start
     assert abs(time.time_ns() // 1_000_000 - wall_start - elapsed) <= 5
-    Path('/run/lab-timing').write_text(json.dumps(dict(
-        oldest_ms=start, wall_ms=wall_start, submission_ms=submitted, effective_by_ms=effective,
-        last_echo_ms=last, detected_ms=detected, confirmed_ms=confirmed)))
+    Path('/run/lab-timing').write_text(
+        json.dumps(
+            dict(
+                oldest_ms=start,
+                wall_ms=wall_start,
+                submission_ms=submitted,
+                effective_by_ms=effective,
+                last_echo_ms=last,
+                detected_ms=detected,
+                confirmed_ms=confirmed,
+            )
+        )
+    )
 
 
 def changes(exp, monitor):
@@ -174,9 +196,14 @@ def changes(exp, monitor):
 
 def inactive():
     adapter.require(Path('/run/lab-wire').is_file())
-    for name in ('vpn-controller.socket', 'vpn-controller.service', 'vpn-controller-worker.service'):
-        state = subprocess.check_output(['systemctl', 'show', '-p', 'ActiveState', '--value', name],
-                                        text=True, timeout=2).strip()
+    for name in (
+        'vpn-controller.socket',
+        'vpn-controller.service',
+        'vpn-controller-worker.service',
+    ):
+        state = subprocess.check_output(
+            ['systemctl', 'show', '-p', 'ActiveState', '--value', name], text=True, timeout=2
+        ).strip()
         adapter.require(state == 'inactive')
 
 
@@ -186,19 +213,27 @@ def boot_id():
 
 def environment():
     # Compare running system paths, not package names from the environment.
-    tools = {name: str(Path('/run/current-system/sw/bin', name).resolve(strict=True))
-             for name in ('nft', 'sshd', 'systemctl', 'vpn-controller-guard')}
+    tools = {
+        name: str(Path('/run/current-system/sw/bin', name).resolve(strict=True))
+        for name in ('nft', 'sshd', 'systemctl', 'vpn-controller-guard')
+    }
     tools['kernel'] = os.uname().release
     adapter.exact(tools, adapter.decode(Path('/etc/lab/tools.json').read_bytes()))
     slices = {}
     for name, service in [('vpntransport.slice', 'tailscaled'), ('vpnrecovery.slice', 'sshd')]:
         cgroup = Path('/sys/fs/cgroup', name)
-        pid = int(subprocess.check_output([tools['systemctl'], 'show', '-p', 'MainPID', '--value',
-                                           service + '.service'], timeout=2))
+        pid = int(
+            subprocess.check_output(
+                [tools['systemctl'], 'show', '-p', 'MainPID', '--value', service + '.service'],
+                timeout=2,
+            )
+        )
         adapter.integer(pid, 2, 4194304)
         group = Path(f'/proc/{pid}/cgroup').read_text().strip()
         adapter.require(group == f'0::/{name}/{service}.service')
-        adapter.require(str(pid) in (cgroup / (service + '.service') / 'cgroup.procs').read_text().split())
+        adapter.require(
+            str(pid) in (cgroup / (service + '.service') / 'cgroup.procs').read_text().split()
+        )
         if service == 'sshd':
             adapter.require(os.readlink(f'/proc/{pid}/exe') == tools['sshd'])
         slices[name] = dict(group=group, pid=pid, inode=cgroup.stat().st_ino)
@@ -213,14 +248,24 @@ def initialize(links):
     inactive()
     with tempfile.TemporaryDirectory(dir='/run', prefix='lab-wiring-') as directory:
         Path(directory, 'links').write_text(json.dumps(links, separators=(',', ':')))
-        subprocess.run([
-            '/run/current-system/sw/bin/systemd-run', '--quiet', '--wait', '--pipe', '--collect',
-            '--property=RuntimeMaxSec=8', '--property=NoNewPrivileges=yes',
-            '--property=CapabilityBoundingSet=CAP_NET_ADMIN',
-            '--property=TemporaryFileSystem=/run/credentials',
-            f'--property=BindReadOnlyPaths={directory}:/run/credentials/vpn-controller-guard.service',
-            '/run/current-system/sw/bin/vpn-controller-guard', 'initialize',
-        ], timeout=10, check=True)
+        subprocess.run(
+            [
+                '/run/current-system/sw/bin/systemd-run',
+                '--quiet',
+                '--wait',
+                '--pipe',
+                '--collect',
+                '--property=RuntimeMaxSec=8',
+                '--property=NoNewPrivileges=yes',
+                '--property=CapabilityBoundingSet=CAP_NET_ADMIN',
+                '--property=TemporaryFileSystem=/run/credentials',
+                f'--property=BindReadOnlyPaths={directory}:/run/credentials/vpn-controller-guard.service',
+                '/run/current-system/sw/bin/vpn-controller-guard',
+                'initialize',
+            ],
+            timeout=10,
+            check=True,
+        )
 
 
 def measure(nft, monitor, policy, count):
@@ -247,9 +292,16 @@ def measure(nft, monitor, policy, count):
     listing = timed('listing', nft.listing, True)
     after = timed('after', nft.listing, False)
     nft.finish_bracket()
-    record = dict(phase='closed', lease=None, start=[t // budget.MS for t in start],
-                  before=before, listing=listing, after=after, continuity=capture.quiet(monitor),
-                  end=capture.clock())
+    record = dict(
+        phase='closed',
+        lease=None,
+        start=[t // budget.MS for t in start],
+        before=before,
+        listing=listing,
+        after=after,
+        continuity=capture.quiet(monitor),
+        end=capture.clock(),
+    )
     reading = adapter.check(record, policy)
     adapter.require(not any(reading.observations) and capture.quiet(monitor))
     sample = dict(count=count, calls=calls, start=start, end=capture.clock_ns(), record=record)
@@ -279,14 +331,18 @@ def sizes(fixture, nonce):
     budget.check(samples, fixture)
     initialize(installed)
     adapter.exact(environment(), identity)
-    with tempfile.NamedTemporaryFile(mode='w', dir='/run', prefix='lab-cost-', delete=False) as trace:
+    with tempfile.NamedTemporaryFile(
+        mode='w', dir='/run', prefix='lab-cost-', delete=False
+    ) as trace:
         json.dump(dict(nonce=nonce, samples=samples, **identity), trace)
     print(Path(trace.name).name)
 
 
 def ssh_observation(mode, token, policy):
     # Never synthesize a key. The only possible source is the incoming SYN.
-    with tempfile.NamedTemporaryFile(mode='w', dir='/run', prefix='lab-ssh-', delete=False) as trace:
+    with tempfile.NamedTemporaryFile(
+        mode='w', dir='/run', prefix='lab-ssh-', delete=False
+    ) as trace:
         exp = Experiment(json.dumps(dict(token=token, boot=boot_id())), trace, policy)
         with capture.links() as monitor:
             exp.observe('closed', monitor)
@@ -328,13 +384,16 @@ def kernel(mode, exp):
 
 
 if __name__ == '__main__':
-    adapter.require(__debug__ and Path('/etc/lab/kernel.py').samefile(__file__)
-                    and Path('/run/current-system').is_dir())
+    adapter.require(
+        __debug__
+        and Path('/etc/lab/kernel.py').samefile(__file__)
+        and Path('/run/current-system').is_dir()
+    )
     mode, *args = sys.argv[1:]
     fixture = adapter.decode(Path('/etc/lab/expected.json').read_bytes())
     policy = fixture['image']['nftables']
     if mode in ('witness', 'empty', 'budget'):
-        token, = args
+        (token,) = args
         adapter.require(Path('/run/lab-wire').is_file() and re.fullmatch('[a-z0-9-]{1,96}', token))
         if mode == 'budget':
             sizes(fixture, token)
@@ -343,7 +402,9 @@ if __name__ == '__main__':
         sys.exit(0)
     adapter.require(not args and mode in adapter.PHASES)
     # Guest-private 0600 file, not stdout, the journal or a product input.
-    with tempfile.NamedTemporaryFile(mode='w', dir='/run', prefix='lab-pair-', delete=False) as trace:
+    with tempfile.NamedTemporaryFile(
+        mode='w', dir='/run', prefix='lab-pair-', delete=False
+    ) as trace:
         exp = Experiment(mode, trace, policy)
         kernel(mode, exp)
         adapter.complete(mode, exp.readings)

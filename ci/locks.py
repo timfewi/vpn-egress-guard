@@ -14,7 +14,10 @@ def toml(name):
 root = toml('Cargo.toml')['package']
 license_id = 'PolyForm-Noncommercial-1.0.0'
 license_digest = 'ffcca38841adb694b6f380647e15f17c446a4d1656fed51a1e2041d064c94cc8'
-if root.get('license') != license_id or sha256(Path('LICENSE').read_bytes()).hexdigest() != license_digest:
+if (
+    root.get('license') != license_id
+    or sha256(Path('LICENSE').read_bytes()).hexdigest() != license_digest
+):
     raise SystemExit('Project license differs from the reviewed PolyForm text or identifier')
 packages = toml('Cargo.lock')['package']
 crates = json.loads(Path('Cargo.Bazel.lock').read_bytes())['crates']
@@ -33,8 +36,14 @@ for package in packages:
             raise SystemExit('Project license mismatch in the Bazel lock')
         continue
     checksum = package['checksum']
-    download = {'url': f'https://static.crates.io/crates/{name}/{version}/download', 'sha256': checksum}
-    if (package['source'] != 'registry+https://github.com/rust-lang/crates.io-index'
-            or not re.fullmatch('[a-f0-9]{64}', checksum) or entry['repository'] != {'Http': download}):
+    download = {
+        'url': f'https://static.crates.io/crates/{name}/{version}/download',
+        'sha256': checksum,
+    }
+    if (
+        package['source'] != 'registry+https://github.com/rust-lang/crates.io-index'
+        or not re.fullmatch('[a-f0-9]{64}', checksum)
+        or entry['repository'] != {'Http': download}
+    ):
         raise SystemExit(f'Unexpected source or checksum: {name} {version}')
 print(f'Confirmed {len(packages) - 1} public crate pins')

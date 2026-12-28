@@ -23,7 +23,7 @@ def scaled(fixture, count):
         require(ip_address(v4).version == 4 and ip_address(v6).version == 6)
         labels = [row.get('rule', {}).get('comment') for row in rows]
         start = labels.index('guard-22')
-        require(labels[start:start + 3] == ['guard-22', 'guard-23', 'guard-24'])
+        require(labels[start : start + 3] == ['guard-22', 'guard-23', 'guard-24'])
         if count == 2:
             return links, rows
         for label in (25, 26):
@@ -34,14 +34,14 @@ def scaled(fixture, count):
         for i in range(1, count):
             address = f'2606:4700:abcd:aaaa:bbbb:cccc:dddd:{0x1000 + i:x}'
             links['transport'].append(address)
-            for row in deepcopy(rows[start:start + 3]):
+            for row in deepcopy(rows[start : start + 3]):
                 label = 22 + len(peers)
                 rule = row['rule']
                 rule['comment'] = f'guard-{label}'
                 rule['handle'] = 1000 + label  # placeholder, replaced by adapter.image
                 rule['expr'][0]['match']['right'] = address
                 peers.append(row)
-        rows[start:start + 3] = peers
+        rows[start : start + 3] = peers
         return links, rows
     except (AttributeError, TypeError, KeyError, IndexError, RecursionError) as error:
         raise ValueError('invalid policy template') from error
@@ -91,9 +91,15 @@ def timing(sample):
     bracket = span(calls[1]['start'], last, 450)
     through = span(start, last, 600)
     require(sum(durations[1:]) <= bracket and durations[0] + bracket <= through < total)
-    return dict(mutation_ns=durations[0], json_before_ns=durations[1],
-                text_ns=durations[2], json_after_ns=durations[3],
-                bracket_ns=bracket, through_read_ns=through, total_ns=total)
+    return dict(
+        mutation_ns=durations[0],
+        json_before_ns=durations[1],
+        text_ns=durations[2],
+        json_after_ns=durations[3],
+        bracket_ns=bracket,
+        through_read_ns=through,
+        total_ns=total,
+    )
 
 
 def check(samples, fixture):

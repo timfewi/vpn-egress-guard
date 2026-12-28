@@ -36,8 +36,9 @@ def invalid_number(_):
 
 
 def decode(text):
-    return json.loads(text, object_pairs_hook=unique, parse_float=invalid_number,
-                      parse_constant=invalid_number)
+    return json.loads(
+        text, object_pairs_hook=unique, parse_float=invalid_number, parse_constant=invalid_number
+    )
 
 
 def exact(actual, expected):
@@ -83,9 +84,13 @@ def image(text, policy, boot):
     rows = data['nftables']
     expected = deepcopy(policy)
     if boot:
-        expected = [item for item in expected if 'rule' not in item
-                    and item.get('chain', {}).get('name') not in ('transport', 'recovery_observe')
-                    and item.get('set', {}).get('name') not in ('recovery4', 'recovery6')]
+        expected = [
+            item
+            for item in expected
+            if 'rule' not in item
+            and item.get('chain', {}).get('name') not in ('transport', 'recovery_observe')
+            and item.get('set', {}).get('name') not in ('recovery4', 'recovery6')
+        ]
     require(type(rows) is list and len(rows) == len(expected))
     release = rows[0]['metainfo']['release_name']
     require(type(release) is str and release.isprintable() and 0 < len(release) <= 80)
@@ -93,7 +98,7 @@ def image(text, policy, boot):
     handles = set()
     observed = set()
     for actual, wanted in zip(rows[1:], expected[1:], strict=True):
-        kind, = wanted
+        (kind,) = wanted
         handle = integer(actual[kind]['handle'], 1, 2**64 - 1)
         require((kind, handle) not in handles)
         handles.add((kind, handle))
@@ -123,8 +128,12 @@ def operand(value):
 
 
 def concat(value):
-    return ' . '.join('ct ' + part['ct']['key'] if 'ct' in part else
-                      '{protocol} {field}'.format(**part['payload']) for part in value['concat'])
+    return ' . '.join(
+        'ct ' + part['ct']['key']
+        if 'ct' in part
+        else '{protocol} {field}'.format(**part['payload'])
+        for part in value['concat']
+    )
 
 
 def expression(expr):
@@ -162,15 +171,18 @@ def witness_listing(lines, expected, family):
     end = start
     while lines[end].endswith(','):
         end += 1
-    block = lines[start:end + 1]
+    block = lines[start : end + 1]
     require(block[-1].endswith(' }'))
     body = ' '.join(block).removeprefix('elements = { ').removesuffix(' }')
     entries = body.split(', ', 128)
     require(len(entries) <= 128)
     seen = set()
     for entry in entries:
-        match = re.fullmatch(r'([a-fA-F0-9:.]+) \. ([1-9][0-9]{0,4}) \. '
-                             r'(0|[1-9][0-9]{0,9}) expires ([0-2])s', entry)
+        match = re.fullmatch(
+            r'([a-fA-F0-9:.]+) \. ([1-9][0-9]{0,4}) \. '
+            r'(0|[1-9][0-9]{0,9}) expires ([0-2])s',
+            entry,
+        )
         require(match)
         seen.add(witness(family, match[1], int(match[2]), int(match[3]), int(match[4])))
     require(len(seen) == len(entries))
@@ -181,10 +193,19 @@ def witness_listing(lines, expected, family):
 def listing(text, rows, timer):
     # Whole lines, not selector substrings. A comment or another rule cannot
     # supply a missing level. Each exact predicate stays on its own handle.
-    handles = {row['name']: row['handle'] for item in rows[1:] if 'rule' not in item for row in item.values()}
+    handles = {
+        row['name']: row['handle']
+        for item in rows[1:]
+        if 'rule' not in item
+        for row in item.values()
+    }
     lines = [line.strip(' \t') for line in text.split('\n') if line.strip(' \t')]
-    expected = [f"table inet vpn_guard {{ # handle {handles['vpn_guard']}",
-                f"set lease {{ # handle {handles['lease']}", 'type iface_index', 'flags timeout']
+    expected = [
+        f"table inet vpn_guard {{ # handle {handles['vpn_guard']}",
+        f"set lease {{ # handle {handles['lease']}",
+        'type iface_index',
+        'flags timeout',
+    ]
     if timer:
         element = lines[len(expected)]
         timer.corroborate(element)
@@ -195,8 +216,12 @@ def listing(text, rows, timer):
         name = f'recovery{family}'
         if name in handles:
             protocol = 'ip' if family == 4 else 'ip6'
-            expected.extend([f'set {name} {{ # handle {handles[name]}',
-                             f'typeof {protocol} daddr . tcp sport . ct id'])
+            expected.extend(
+                [
+                    f'set {name} {{ # handle {handles[name]}',
+                    f'typeof {protocol} daddr . tcp sport . ct id',
+                ]
+            )
             size = lines[len(expected)]
             match = re.fullmatch(r'size 128(?:\t# count ([1-9][0-9]{0,2}))?', size)
             require(match)
@@ -212,12 +237,16 @@ def listing(text, rows, timer):
         chain = item['chain']['name']
         expected.append(f'chain {chain} {{ # handle {handles[chain]}')
         if 'hook' in item['chain']:
-            expected.append('type filter hook {hook} priority {prio}; policy {policy};'.format(**item['chain']))
+            expected.append(
+                'type filter hook {hook} priority {prio}; policy {policy};'.format(**item['chain'])
+            )
         for row in rows:
             if 'rule' in row and row['rule']['chain'] == chain:
                 rule = row['rule']
                 body = ' '.join(map(expression, rule['expr']))
-                expected.append(f"{body} comment {json.dumps(rule['comment'])} # handle {rule['handle']}")
+                expected.append(
+                    f"{body} comment {json.dumps(rule['comment'])} # handle {rule['handle']}"
+                )
         expected.append('}')
     require(lines == expected + ['}'])
     return observed
@@ -266,7 +295,7 @@ class Timer:
             # number also be printed without quotes in the text view.
             prefix = f'elements = {{ {self.name} timeout {seconds}s expires '
         require(line.startswith(prefix) and line.endswith(' }'))
-        match = re.fullmatch(r'(?:([1-8])s)?(?:([1-9][0-9]{0,2})ms)?', line[len(prefix):-2])
+        match = re.fullmatch(r'(?:([1-8])s)?(?:([1-9][0-9]{0,2})ms)?', line[len(prefix) : -2])
         require(match and (self.margin == 20 or not match[2]))
         left = 1000 * int(match[1] or 0) + int(match[2] or 0)
         require(self.last <= left <= self.first)
@@ -353,9 +382,9 @@ def packets(pairs):
     expected = {}
     for i, family in enumerate((4, 6)):
         for j, proto in enumerate(('tcp', 'udp')):
-            expected[f'{family}/{proto}/{43000 + 2*i + j}'] = [True, True]
+            expected[f'{family}/{proto}/{43000 + 2 * i + j}'] = [True, True]
         for base in (43100, 43102, 43104):
-            expected[f'{family}/udp/{base+i}'] = [base == 43100] * 2
+            expected[f'{family}/udp/{base + i}'] = [base == 43100] * 2
     exact(pairs, expected)
 
 

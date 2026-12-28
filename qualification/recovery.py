@@ -31,12 +31,31 @@ def command(family, trial, token, operation=None):
     require(re.fullmatch('[a-z0-9-]{1,96}', token))
     session = trial in ('master', 'existing')
     path = f'/run/lab-ssh-{family}' if session else 'none'
-    argv = ['/run/current-system/sw/bin/ssh', f'-{family}', '-F', '/dev/null',
-            '-i', '/run/lab-id', '-S', path, '-b', client]
-    for option in ('BatchMode=yes', 'IdentitiesOnly=yes', 'IdentityAgent=none', 'ConnectionAttempts=1',
-                   'ConnectTimeout=1', 'HostKeyAlias=recovery', 'HostKeyAlgorithms=ssh-ed25519',
-                   'UserKnownHostsFile=/run/known', 'GlobalKnownHostsFile=/dev/null',
-                   'StrictHostKeyChecking=yes', 'ControlPersist=no'):
+    argv = [
+        '/run/current-system/sw/bin/ssh',
+        f'-{family}',
+        '-F',
+        '/dev/null',
+        '-i',
+        '/run/lab-id',
+        '-S',
+        path,
+        '-b',
+        client,
+    ]
+    for option in (
+        'BatchMode=yes',
+        'IdentitiesOnly=yes',
+        'IdentityAgent=none',
+        'ConnectionAttempts=1',
+        'ConnectTimeout=1',
+        'HostKeyAlias=recovery',
+        'HostKeyAlgorithms=ssh-ed25519',
+        'UserKnownHostsFile=/run/known',
+        'GlobalKnownHostsFile=/dev/null',
+        'StrictHostKeyChecking=yes',
+        'ControlPersist=no',
+    ):
         argv.extend(('-o', option))
     if operation == 'open':
         require(trial == 'master')
@@ -172,22 +191,40 @@ def _series(runs, nonce, exe, policy):
                     exact(group['transition'], None if allowed else 'ok')
                 trials = group['trials']
                 require(type(trials) is list and len(trials) == len(order))
-                proof = {kind: _trial(result, phase, family, kind, nonce, exe, boot, policy, seen, clocks)
-                         for kind, result in zip(order, trials, strict=True)}
+                proof = {
+                    kind: _trial(
+                        result, phase, family, kind, nonce, exe, boot, policy, seen, clocks
+                    )
+                    for kind, result in zip(order, trials, strict=True)
+                }
                 if not allowed:
                     require(proof['master'] == proof['existing'])
                     require(proof['fresh'][2] == proof['master'][2])
                 require(proof['fresh'][2] == proof['wrong-peer'][2])
-                require(len({proof[k][2]['pid'] for k in ('fresh', 'wrong-slice', 'restored')}) == 3)
-                require(len({proof[k][0] for k in order if k != 'existing' and k != 'wrong-peer'})
-                        == len(order) - (1 if allowed else 2))
+                require(
+                    len({proof[k][2]['pid'] for k in ('fresh', 'wrong-slice', 'restored')}) == 3
+                )
+                require(
+                    len({proof[k][0] for k in order if k != 'existing' and k != 'wrong-peer'})
+                    == len(order) - (1 if allowed else 2)
+                )
                 fields(group['apps'], 'tcp', 'udp')
                 for proto, app in group['apps'].items():
                     source = integer(app['source'], 22000, 24999)
                     require(source not in seen)
                     seen.add(source)
-                    exact(app, dict(source=source, protocol=proto, address=APP[i], port=8443,
-                                    result='received' if allowed else 'blocked', subject=allowed, peer=allowed))
+                    exact(
+                        app,
+                        dict(
+                            source=source,
+                            protocol=proto,
+                            address=APP[i],
+                            port=8443,
+                            result='received' if allowed else 'blocked',
+                            subject=allowed,
+                            peer=allowed,
+                        ),
+                    )
     except (TypeError, KeyError, AttributeError, IndexError, RecursionError) as error:
         raise ValueError('malformed recovery observations') from error
 

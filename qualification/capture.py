@@ -46,7 +46,7 @@ def _pipe(stream, data, deadline):
                 if len(output) > _LIMIT:
                     raise ValueError('oversized nft listing')
             else:
-                data = data[os.write(fd, data):]
+                data = data[os.write(fd, data) :]
         except BlockingIOError:
             continue
     return output
@@ -80,11 +80,14 @@ class Nft:
                 deadline = min(deadline, self.reads)
         _remaining(deadline)
         # Never let the parent's exit release the lock on a pending writer.
-        proc = subprocess.Popen([_NFT, *args], bufsize=0,
-                                pass_fds=(self.fence.fileno(),) if self.fence else (),
-                                stdin=subprocess.DEVNULL if reading else subprocess.PIPE,
-                                stdout=subprocess.PIPE if reading else subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL)
+        proc = subprocess.Popen(
+            [_NFT, *args],
+            bufsize=0,
+            pass_fds=(self.fence.fileno(),) if self.fence else (),
+            stdin=subprocess.DEVNULL if reading else subprocess.PIPE,
+            stdout=subprocess.PIPE if reading else subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
         self.busy = True
         try:
             with proc.stdout if reading else proc.stdin as stream:

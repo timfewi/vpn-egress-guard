@@ -25,10 +25,16 @@ def canonical(value):
 
 
 def package(identifier, name, version, location=UNKNOWN, license_id=UNKNOWN):
-    return {'SPDXID': identifier, 'name': name, 'versionInfo': version,
-            'downloadLocation': location, 'filesAnalyzed': False,
-            'licenseDeclared': license_id, 'licenseConcluded': UNKNOWN,
-            'copyrightText': UNKNOWN}
+    return {
+        'SPDXID': identifier,
+        'name': name,
+        'versionInfo': version,
+        'downloadLocation': location,
+        'filesAnalyzed': False,
+        'licenseDeclared': license_id,
+        'licenseConcluded': UNKNOWN,
+        'copyrightText': UNKNOWN,
+    }
 
 
 def relationship(subject, kind, target):
@@ -40,8 +46,12 @@ def inventory(manifest, lock, graph, flake, native, contents):
     project = manifest['package']
     root = f"{project['name']} {project['version']}"
     components = {f"{p['name']} {p['version']}": p for p in lock['package']}
-    require(len(components) == len(lock['package']) and components.keys() == graph['crates'].keys()
-            and root in components, 'inconsistent cargo graphs')
+    require(
+        len(components) == len(lock['package'])
+        and components.keys() == graph['crates'].keys()
+        and root in components,
+        'inconsistent cargo graphs',
+    )
     ids = {key: f'SPDXRef-Crate-{i}' for i, key in enumerate(sorted(components))}
     ids[root] = ROOT
     require(project['license'] == 'PolyForm-Noncommercial-1.0.0', 'unreviewed project license')
@@ -70,17 +80,27 @@ def inventory(manifest, lock, graph, flake, native, contents):
         declared = (crate['license'] or UNKNOWN).replace('MIT/Apache-2.0', 'MIT OR Apache-2.0')
         record = package(ids[key], name, version, url, declared)
         record['checksums'] = [{'algorithm': 'SHA256', 'checksumValue': item['checksum']}]
-        record['externalRefs'] = [{'referenceCategory': 'PACKAGE-MANAGER', 'referenceType': 'purl',
-                                   'referenceLocator': f'pkg:cargo/{name}@{version}'}]
+        record['externalRefs'] = [
+            {
+                'referenceCategory': 'PACKAGE-MANAGER',
+                'referenceType': 'purl',
+                'referenceLocator': f'pkg:cargo/{name}@{version}',
+            }
+        ]
         if name == 'ring':
-            record['comment'] = 'Includes bundled native C and assembly. Enabled in the unified feature graph.'
+            record['comment'] = (
+                'Includes bundled native C and assembly. Enabled in the unified feature graph.'
+            )
         packages.append(record)
 
     # Version inspected in the vendored aws-lc/include/openssl/base.h. A change
     # of the pinned source must prompt new native and attribution review.
     aws = 'aws-lc-sys 0.48.0'
-    require(components[aws]['checksum'] == '82ec955e13eec806cd038e664fd67b891ed5df90d973b525ce6b61464f0e2563',
-            'review vendored AWS-LC before packaging')
+    require(
+        components[aws]['checksum']
+        == '82ec955e13eec806cd038e664fd67b891ed5df90d973b525ce6b61464f0e2563',
+        'review vendored AWS-LC before packaging',
+    )
     packages.append(package('SPDXRef-AWS-LC', 'AWS-LC', '5.16.0'))
     relations.append(relationship(ids[aws], 'CONTAINS', 'SPDXRef-AWS-LC'))
     for kind, tools in sorted(native.items()):
@@ -91,15 +111,25 @@ def inventory(manifest, lock, graph, flake, native, contents):
             relations.append(relationship(identifier, kind, ROOT))
 
     pin = flake['nodes']['nixpkgs']['locked']
-    created = datetime.fromtimestamp(pin['lastModified'], timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+    created = datetime.fromtimestamp(pin['lastModified'], timezone.utc).strftime(
+        '%Y-%m-%dT%H:%M:%SZ'
+    )
     doc = {
-        'spdxVersion': 'SPDX-2.3', 'dataLicense': 'CC0-1.0', 'SPDXID': 'SPDXRef-DOCUMENT',
+        'spdxVersion': 'SPDX-2.3',
+        'dataLicense': 'CC0-1.0',
+        'SPDXID': 'SPDXRef-DOCUMENT',
         'name': 'vpn-egress-guard-x86_64-linux',
-        'creationInfo': {'creators': ['Tool: vpn-egress-guard-bundler-1'], 'created': created,
-                         'comment': 'Reproducible timestamp from the pinned environment revision.'},
-        'comment': ('Full Cargo lock including development and other platforms. Native runtime '
-                    'prerequisites are not shipped. Nixpkgs revision ' + pin['rev']),
-        'packages': packages, 'relationships': relations,
+        'creationInfo': {
+            'creators': ['Tool: vpn-egress-guard-bundler-1'],
+            'created': created,
+            'comment': 'Reproducible timestamp from the pinned environment revision.',
+        },
+        'comment': (
+            'Full Cargo lock including development and other platforms. Native runtime '
+            'prerequisites are not shipped. Nixpkgs revision ' + pin['rev']
+        ),
+        'packages': packages,
+        'relationships': relations,
     }
     digest = sha256(canonical(doc) + manifest_bytes(contents)).hexdigest()
     doc['documentNamespace'] = 'https://spdx.invalid/vpn-egress-guard/' + digest
@@ -107,7 +137,9 @@ def inventory(manifest, lock, graph, flake, native, contents):
 
 
 def manifest_bytes(contents):
-    return ''.join(f'{sha256(data).hexdigest()}  {name}\n' for name, data in sorted(contents.items())).encode()
+    return ''.join(
+        f'{sha256(data).hexdigest()}  {name}\n' for name, data in sorted(contents.items())
+    ).encode()
 
 
 def write_archive(path, contents):
@@ -127,17 +159,26 @@ def main(mode, output, manifest, lock, graph, flake, native, example, *files):
     contents = {'bin/' + p.name: p.read_bytes() for p in programs}
     for unit in units:
         name = unit.as_posix()
-        require(name.startswith('systemd/') and not any(p.startswith('.') for p in unit.parts)
-                and name.endswith(('.service', '.socket', '.slice', '.service.d/egress.conf'))
-                and name not in contents, 'invalid unit input')
+        require(
+            name.startswith('systemd/')
+            and not any(p.startswith('.') for p in unit.parts)
+            and name.endswith(('.service', '.socket', '.slice', '.service.d/egress.conf'))
+            and name not in contents,
+            'invalid unit input',
+        )
         contents[name] = unit.read_bytes()
     policy = example.read_bytes()
     require(tomllib.loads(policy.decode())['enabled'] is False, 'example must be disabled')
     contents['policy/profile.example.toml'] = policy
     require(all(contents.values()), 'empty input')
     contents['sbom.spdx.json'] = inventory(
-        tomllib.loads(manifest.read_text()), tomllib.loads(lock.read_text()),
-        json.loads(graph.read_bytes()), json.loads(flake.read_bytes()), json.loads(native.read_bytes()), contents)
+        tomllib.loads(manifest.read_text()),
+        tomllib.loads(lock.read_text()),
+        json.loads(graph.read_bytes()),
+        json.loads(flake.read_bytes()),
+        json.loads(native.read_bytes()),
+        contents,
+    )
     contents['SHA256SUMS'] = manifest_bytes(contents)
     write_archive(output, contents)
 

@@ -11,7 +11,7 @@ def frames(data):
     # tailscale0, no IP fragmentation or extension headers. Fail on other
     # formats rather than guessing offsets or skipping an unknown response.
     require(type(data) is bytes and 24 < len(data) <= 512 * 1024)
-    require(unpack_from('<IHHIIII', data) == (0xa1b2c3d4, 2, 4, 0, 0, 160, 1))
+    require(unpack_from('<IHHIIII', data) == (0xA1B2C3D4, 2, 4, 0, 0, 160, 1))
     offset = 24
     while offset < len(data):
         require(offset + 16 <= len(data))
@@ -19,11 +19,11 @@ def frames(data):
         offset += 16
         require(seconds > 0 and micros < 1_000_000 and 54 <= size == min(wire, 160))
         require(offset + size <= len(data))
-        frame = data[offset:offset + size]
+        frame = data[offset : offset + size]
         offset += size
         ip = frame[14:]
         if frame[12:14] == b'\x08\x00':
-            require(ip[0] == 0x45 and ip[9] == 6 and not (unpack_from('!H', ip, 6)[0] & 0x3fff))
+            require(ip[0] == 0x45 and ip[9] == 6 and not (unpack_from('!H', ip, 6)[0] & 0x3FFF))
             source, dest = ip_address(ip[12:16]), ip_address(ip[16:20])
             length, tcp = unpack_from('!H', ip, 2)[0] - 20, ip[20:]
         else:
@@ -37,8 +37,17 @@ def frames(data):
         sport, dport, seq, ack, head, flags = unpack_from('!HHIIBB', tcp)
         header = (head >> 4) * 4
         require(head & 15 == 0 and 20 <= header <= min(length, len(tcp)))
-        yield (seconds * 1_000_000 + micros, str(source), sport, str(dest), dport,
-               seq, ack, flags, length - header)
+        yield (
+            seconds * 1_000_000 + micros,
+            str(source),
+            sport,
+            str(dest),
+            dport,
+            seq,
+            ack,
+            flags,
+            length - header,
+        )
 
 
 def exchange(data, client, server, existing, denied):
@@ -70,8 +79,12 @@ def exchange(data, client, server, existing, denied):
             else:
                 require(flags in (16, 17, 24, 25))
                 if not connected:
-                    require(synack is not None and not reply and seq == (syn + 1) % 2**32
-                            and ack == (synack + 1) % 2**32)
+                    require(
+                        synack is not None
+                        and not reply
+                        and seq == (syn + 1) % 2**32
+                        and ack == (synack + 1) % 2**32
+                    )
                     connected = True
                 if length:
                     payload.add(reply)

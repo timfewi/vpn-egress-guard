@@ -26,7 +26,7 @@ cargo build --locked --bins --example guard-sim
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --all-targets --color never -- --color never 2>&1 | tee "$tmp/cargo.log"
 bazel build "$lock" --nofetch "${programs[@]}"
-bazel query "$lock" --nofetch 'tests(//:fast_tests)' > "$tmp/suites"
+bazel query "$lock" --nofetch 'tests(//:fast_tests)' >"$tmp/suites"
 bazel test "$lock" --nofetch --nocache_test_results //:fast_tests
 python3 -IB ci/compare.py "$tmp" \
   "$(bazel info "$lock" bazel-bin)" "$(bazel info "$lock" bazel-testlogs)"
