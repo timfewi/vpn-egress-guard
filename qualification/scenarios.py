@@ -1,0 +1,354 @@
+"""NixOS test driver. All traffic and mutations stay on disposable guests."""
+
+from datetime import timedelta
+import json
+from shlex import quote
+import time
+
+
+LIMIT = timedelta(seconds=30)
+BOOT = timedelta(seconds=120)
+CONTROL = 'vpn-controller.service'
+WORKER = 'vpn-controller-worker.service'
+SOCKET = 'vpn-controller.socket'
+GUARD = 'vpn-controller-guard.service'
+BASE = 'vpn-controller-base.service'
+PRODUCERS = ('systemd-networkd.service', 'tailscaled.service', 'sshd.service')
+FAMILIES = [
+    ('9.9.9.10', '100.100.100.100', '9.9.9.9', '8.8.4.4', '192.0.2.1',
+     '100.64.1.3', '100.64.1.1', '100.64.1.2'),
+    ('2606:4700:4700::1112', 'fd7a:115c:a1e0::53', '2606:4700:4700::1111',
+     '2606:4700::4', '2001:db8:1::1', 'fd7a:115c:a1e0::3', 'fd7a:115c:a1e0::1',
+     'fd7a:115c:a1e0::2'),
+]
+APP = 'setpriv --reuid=65534 --regid=65534 --clear-groups '
+VERIFIER = 'setpriv --reuid=39801 --regid=39801 --clear-groups '
+TRANSPORT = 'systemd-run --quiet --wait --pipe --collect --slice=vpntransport.slice '
+INJECT = 'ip netns exec injector '
+KERNEL = 'env PYTHONPATH=/etc/lab python3 -B /etc/lab/kernel.py '
+ports = iter(range(22000, 25000))
+
+
+def sh(node, command):
+    return node.succeed(command, timeout=LIMIT).strip()
+
+
+def pid(node, unit):
+    value = int(sh(node, f'systemctl show {unit} -p MainPID --value'))
+    assert value > 1
+    return value
+
+
+def image(node, rules=27):
+    rows = json.loads(sh(node, 'nft -ajn list table inet vpn_guard'))['nftables']
+    assert {r['chain']['hook']: r['chain']['policy'] for r in rows if 'chain' in r} == {
+        'output': 'drop', 'forward': 'drop'}
+    assert len([r for r in rows if 'rule' in r]) == rules
+    lease, = [r['set'] for r in rows if 'set' in r]
+    assert lease['name'] == 'lease' and not lease.get('elem')
+
+
+def locked(node):
+    node.wait_until_succeeds('test "$(vpnctl status)" = locked', timeout=LIMIT)
+    image(node)
+    assert json.loads(sh(node, 'vpnctl status --export')) == {'state': 'locked'}
+    sh(node, 'test ! -e /var/lib/vpn-controller/intent.json')
+
+
+def boot(node, package, missing=False):
+    node.start()
+    node.wait_for_unit(GUARD, timeout=BOOT)
+    for unit in (BASE, *PRODUCERS, WORKER, SOCKET):
+        node.wait_for_unit(unit, timeout=BOOT)
+    times = [int(sh(node, f'systemctl show {u} -p ActiveEnterTimestampMonotonic --value'))
+             for u in (BASE, GUARD, *PRODUCERS, WORKER)]
+    assert 0 < times[0] <= times[1] <= min(times[2:])
+    for unit in PRODUCERS:
+        for field in ('Requires', 'After'):
+            assert GUARD in sh(node, f'systemctl show {unit} -p {field} --value').split()
+    sh(node, f'cd {package} && sha256sum --strict -c SHA256SUMS')
+    for binary in ('vpn-controller-guard', 'vpn-controllerd', 'vpnctl'):
+        sh(node, f'test "$(readlink -e $(command -v {binary}))" = {package}/bin/{binary}')
+    sh(node, 'test ! -S /run/tailscale/tailscaled.sock')
+    image(node)
+    if missing:
+        node.fail('systemctl start vpn-controller.service', timeout=LIMIT)
+        node.fail('vpnctl verify', timeout=LIMIT)
+        image(node)
+        return
+    locked(node)
+    for unit, uid, caps in [(CONTROL, 39801, 0), (WORKER, 39802, 0x1000)]:
+        proc = pid(node, unit)
+        assert sh(node, f'readlink /proc/{proc}/exe') == package + '/bin/vpn-controllerd'
+        status = dict(line.split(':', 1) for line in sh(node, f'cat /proc/{proc}/status').splitlines())
+        assert set(map(int, status['Uid'].split())) == {uid}
+        assert int(status['CapEff'], 16) == int(status['CapBnd'], 16) == caps
+        assert int(status['NoNewPrivs']) == 1
+    sh(node, f'nsenter -m -t {pid(node, WORKER)} -- cmp /run/credentials/{WORKER}/links '
+       '/etc/vpn-egress-guard/links.json')
+    node.fail('flock -n /run/vpn-guard.writer true', timeout=LIMIT)
+    assert sh(node, 'runuser -u vpnobserver -- vpnctl status') == 'locked'
+    node.fail('runuser -u vpnobserver -- vpnctl lock', timeout=LIMIT)
+    node.fail('vpnctl verify', timeout=LIMIT)
+    assert sh(node, 'runuser -u vpnoperator -- vpnctl lock') == 'ok'
+    locked(node)
+
+
+def mac(node, interface):
+    return sh(node, f'cat /sys/class/net/{interface}/address')
+
+
+def wire(node, role, first=False):
+    remote = mac(node, 'labwire0')
+    if first:
+        sh(peer, f'python3 /etc/lab/wire.py peer {remote}')
+    else:
+        sh(peer, f'python3 /etc/lab/wire.py remap {remote}')
+    other = mac(peer, 'labwire0')
+    sh(node, f'python3 /etc/lab/wire.py {role} {other}')
+    # The injection link is outside the physical ND exception.
+    sender = sh(peer, 'ip netns exec injector cat /sys/class/net/injector0/address')
+    for addr in ('198.51.100.2', '2001:db8:3::2'):
+        sh(node, f'ip neigh replace {addr} lladdr {sender} nud permanent dev injector0')
+    for addr in ('198.51.100.1', '2001:db8:3::1'):
+        sh(peer, f'ip -n injector neigh replace {addr} lladdr {mac(node, "injector0")} '
+           'nud permanent dev injector0')
+    node.wait_until_succeeds('! ip -6 addr show dev uplink0 | grep -q tentative', timeout=LIMIT)
+
+
+def capture(node, tag, link='any'):
+    sh(node, f'tcpdump --immediate-mode -Z root -i {link} -nn -U -s 160 -w /run/{tag}.pcap '
+       f'>/run/{tag}.log 2>&1 </dev/null & echo $! > /run/{tag}.pid')
+    node.wait_until_succeeds(f'grep -q "listening on" /run/{tag}.log', timeout=LIMIT)
+
+
+def finish(node, tag):
+    sh(node, f'kill -INT $(cat /run/{tag}.pid)')
+    node.wait_until_succeeds(f'grep -q "packets dropped by kernel" /run/{tag}.log', timeout=LIMIT)
+    sh(node, f'grep -q "^0 packets dropped by kernel" /run/{tag}.log')
+    node.copy_from_vm(f'/run/{tag}.pcap', 'synthetic-' + tag)
+
+
+def observed(node, tag, expression):
+    text = sh(node, f'test -s /run/{tag}.pcap && tcpdump -nn -r /run/{tag}.pcap {quote(expression)} 2>/dev/null')
+    return bool(text)
+
+
+def probe(node, tag, target, protocol, port, role, expected):
+    source = next(ports)
+    command = f'{role}python3 /etc/lab/traffic.py {target} {protocol} {port} {source}'
+    forwarded = role == INJECT
+    result = sh(peer if forwarded else node, command)
+    assert result == ('received' if expected else 'blocked'), (source, result, expected)
+    expression = f'{protocol} src port {source} and dst port {port} and dst host {target}'
+    time.sleep(0.08)
+    assert observed(peer, 'peer', expression) == expected, source
+    if forwarded:
+        assert observed(node, tag, 'inbound and ' + expression)
+        expression = 'outbound and ' + expression
+    assert observed(node, tag, expression) == expected, source
+
+
+def matrix(node, tag, positive):
+    for app, dns, bootstrap, transport, lan, other, _, _ in FAMILIES:
+        for proto in ('tcp', 'udp'):
+            for dest, port in [(app, 8443), (app, 53), (app, 853), (dns, 53), (lan, 8443),
+                               (other, 8443), (bootstrap, 53)]:
+                probe(node, tag, dest, proto, port, APP, positive)
+            probe(node, tag, app, proto, 8443, INJECT, positive)
+            if not positive:
+                probe(node, tag, dns, proto, 53, VERIFIER, True)
+                probe(node, tag, bootstrap, proto, 53, TRANSPORT, True)
+        for proto, port in [('tcp', 443), ('udp', 3478), ('udp', 41641)]:
+            probe(node, tag, transport, proto, port, APP, positive)
+            if not positive:
+                probe(node, tag, transport, proto, port, TRANSPORT, True)
+        probe(node, tag, app, 'tcp', 443, APP, positive)
+        probe(node, tag, transport, 'tcp', 8443, APP, positive)
+        if not positive:
+            probe(node, tag, app, 'tcp', 443, VERIFIER, True)
+            probe(node, tag, app, 'tcp', 8443, VERIFIER, False)
+            probe(node, tag, transport, 'tcp', 8443, TRANSPORT, False)
+
+
+def recovery(node):
+    # Only public halves of throwaway guest keys cross the serial console.
+    public = sh(peer, 'cat /run/lab-id.pub')
+    host = sh(node, 'cat /etc/ssh/ssh_host_ed25519_key.pub')
+    sh(node, f'install -d -m700 /root/.ssh && printf "%s\\n" {quote(public)} > /root/.ssh/authorized_keys')
+    sh(peer, f'printf "%s\\n" {quote("recovery " + host)} > /run/known')
+    ssh = ('ssh -i /run/lab-id -o BatchMode=yes -o ConnectTimeout=3 -o HostKeyAlias=recovery '
+           '-o UserKnownHostsFile=/run/known -o StrictHostKeyChecking=yes ')
+    for *_, other, target, origin in FAMILIES:
+        command = f'{ssh}-b {origin} root@{target}'
+        session = f'{ssh}-S /run/lab-ssh -b {origin} root@{target}'
+        sh(peer, f'{ssh}-S /run/lab-ssh -MNf -b {origin} root@{target}')
+        try:
+            if sh(node, f'systemctl is-active {CONTROL} || true') == 'active':
+                assert sh(node, 'vpnctl lock') == 'ok'
+            sh(peer, f'{ssh}-S /run/lab-ssh -O check root@{target}')
+            assert sh(peer, session + ' id -u') == '0'
+            assert sh(peer, command + ' id -u') == '0'
+            peer.fail(f'{ssh}-b {other} root@{target} true', timeout=LIMIT)
+        finally:
+            sh(peer, f'{ssh}-S /run/lab-ssh -O exit root@{target}')
+        assert observed(peer, 'peer', f'tcp src port 22 and dst host {origin}')
+        assert not observed(peer, 'peer', f'tcp src port 22 and dst host {other}')
+    image(node)
+
+
+def faults():
+    # Stop an actual writer mid-session. A lost close reply must NOT succeed.
+    writer = pid(dut, WORKER)
+    sh(dut, f'kill -STOP {writer}')
+    try:
+        dut.fail('vpnctl lock', timeout=LIMIT)
+        dut.wait_until_succeeds('vpnctl status --export | grep -q unknown', timeout=LIMIT)
+        image(dut)
+    finally:
+        sh(dut, f'kill -CONT {writer}')
+    sh(dut, f'systemctl restart {WORKER} {CONTROL}')
+    locked(dut)
+    for unit in (CONTROL, WORKER):
+        old = pid(dut, unit)
+        sh(dut, f'kill -KILL {old}')
+        dut.wait_until_succeeds(f'test ! -e /proc/{old}', timeout=LIMIT)
+        image(dut)
+        sh(dut, f'systemctl restart {WORKER} {CONTROL}')
+        locked(dut)
+    # Demonstrate actual netlink loss, not just churn. A zero drop count fails.
+    old = pid(dut, WORKER)
+    sh(dut, f'kill -STOP {old}')
+    try:
+        sh(dut, f'python3 /etc/lab/loss.py {old}')
+    finally:
+        sh(dut, f'kill -CONT {old}')
+    dut.wait_until_succeeds(f'test ! -e /proc/{old}', timeout=LIMIT)
+    image(dut)
+    sh(dut, f'systemctl restart {WORKER} {CONTROL}')
+    locked(dut)
+
+
+def kernel_only():
+    sh(dut, f'systemctl stop {SOCKET} {CONTROL} {WORKER}')
+    image(dut)
+    sh(dut, 'flock -n /run/vpn-guard.writer true')
+    sh(dut, KERNEL + 'expiry')
+    sample = json.loads(sh(dut, 'cat /run/lab-timing'))
+    # Packet timestamps use the subject's own wall clock, never a subtraction
+    # across VMs. Bound conversion drift in the timed guest and round upwards.
+    packets = sh(dut, "tcpdump -tt -nn -r /run/subject.pcap 'outbound and "
+                 "src portrange 43000-43003 and dst port 8443' 2>/dev/null")
+    last = max(float(row.split()[0]) for row in packets.splitlines())
+    sample['last_packet_by_ms'] = int(last * 1000) + 6 - sample.pop('wall_ms') + sample['oldest_ms']
+    assert sample['submission_ms'] <= sample['last_packet_by_ms'] <= sample['oldest_ms'] + 10000
+    assert sample['last_packet_by_ms'] <= sample['confirmed_ms'] + 6
+    print('kernel-only clock measurements', sample)
+    for source in range(43000, 43004):
+        for machine, tag in [(dut, 'subject'), (peer, 'peer')]:
+            assert observed(machine, tag, f'src port {source} and dst port 8443')
+    for app, *_ in FAMILIES:
+        probe(dut, 'subject', app, 'tcp', 8443, APP, False)
+    sh(dut, KERNEL + 'changes')
+    for source in range(43100, 43106):
+        for machine, tag in [(dut, 'subject'), (peer, 'peer')]:
+            assert observed(machine, tag, f'udp src port {source} and dst port 8443') == (source < 43102)
+    for app, dns, _, _, lan, other, *_ in FAMILIES:
+        # Avoid drawing conclusions if the lease expired during an assertion.
+        sh(dut, 'systemd-run --quiet --unit=lab-window --property=RuntimeMaxSec=12 '
+           + KERNEL + 'window')
+        dut.wait_for_file('/run/lab-window', timeout=LIMIT)
+        try:
+            for proto in ('udp', 'tcp'):
+                probe(dut, 'subject', app, proto, 8443, APP, True)
+                probe(dut, 'subject', dns, proto, 53, APP, True)
+            for dest, port in ((lan, 8443), (other, 8443), (app, 53), (app, 853)):
+                probe(dut, 'subject', dest, 'udp', port, APP, False)
+            probe(dut, 'subject', app, 'udp', 8443, INJECT, False)
+        finally:
+            sh(dut, 'touch /run/lab-finish')
+        dut.wait_until_succeeds('test "$(systemctl show lab-window -p ActiveState --value)" = inactive',
+                                timeout=LIMIT)
+        sh(dut, 'test -e /run/lab-ok && rm /run/lab-finish /run/lab-window /run/lab-ok')
+        image(dut)
+    sh(dut, f'systemctl start {SOCKET} {WORKER} {CONTROL}')
+    locked(dut)
+
+
+try:
+    with subtest('positive packet controls, both families, all three isolated wires'):
+        peer.start()
+        control.start()
+        for machine in (peer, control):
+            machine.wait_for_unit('multi-user.target', timeout=BOOT)
+        wire(control, 'control', True)
+        sh(peer, 'ssh-keygen -q -t ed25519 -N "" -f /run/lab-id')
+        sh(peer, 'systemd-run --unit=lab-echo env PYTHONPATH=/etc/lab python3 -B /etc/lab/traffic.py serve peer 53 443 853 3478 8443 41641')
+        peer.wait_until_succeeds('journalctl -u lab-echo | grep -q "echo ready"', timeout=LIMIT)
+        capture(peer, 'peer')
+        capture(control, 'control')
+        matrix(control, 'control', True)
+        finish(control, 'control')
+        control.shutdown()
+    with subtest('real boot, credentials, capabilities, writer fence, no provider grant'):
+        capture(peer, 'boot', 'uplink0')
+        boot(dut, candidate_package)
+        physical = mac(dut, 'uplink0')
+        assert not observed(peer, 'boot', f'ether src {physical} and (tcp or udp)')
+        wire(dut, 'subject')
+        capture(dut, 'subject')
+        sh(dut, 'ip -6 neigh flush dev uplink0')
+        probe(dut, 'subject', FAMILIES[1][2], 'udp', 53, TRANSPORT, True)
+        finish(peer, 'boot')
+        assert observed(peer, 'boot', f'ether src {physical} and icmp6 and ip6[7] == 255 and ip6[40] == 135')
+        assert observed(peer, 'boot', 'icmp6 and ip6[40] == 136')
+        assert not observed(peer, 'boot', f'ether src {physical} and (tcp or udp) '
+                            'and not (udp dst port 53 and dst host 2606:4700:4700::1111)')
+        sh(dut, 'systemd-run --quiet --unit=local-echo python3 /etc/lab/traffic.py serve local 9090')
+        dut.wait_until_succeeds('journalctl -u local-echo | grep -q "echo ready"', timeout=LIMIT)
+        for loopback in ('127.0.0.1', '::1'):
+            assert sh(dut, APP + f'python3 /etc/lab/traffic.py {loopback} tcp 9090 {next(ports)}') == 'received'
+        for _, _, _, _, _, _, target, _ in FAMILIES:
+            source = next(ports)
+            assert sh(peer, f'python3 /etc/lab/traffic.py {target} tcp 9090 {source}') == 'blocked'
+            assert observed(dut, 'subject', f'tcp src port {source} and dst port 9090')
+            assert not observed(peer, 'peer', f'tcp src port 9090 and dst port {source}')
+        matrix(dut, 'subject', False)
+        recovery(dut)
+        for mode in ('CanSuspend', 'CanHibernate', 'CanHybridSleep', 'CanSuspendThenHibernate'):
+            result = sh(dut, 'busctl call org.freedesktop.login1 /org/freedesktop/login1 '
+                        'org.freedesktop.login1.Manager ' + mode)
+            assert result in ('s "no"', 's "na"')
+    with subtest('lost close, process death, event loss, fresh close'):
+        faults()
+    with subtest('kernel-only interval, established flows, route change, stale ifindex'):
+        kernel_only()
+        finish(dut, 'subject')
+    with subtest('cold restart with missing profile and locked recovery'):
+        assert sh(dut, 'vpnctl lock') == 'ok'
+        sh(dut, 'touch /var/lib/lab-no-profile && sync')
+        dut.shutdown()
+        boot(dut, candidate_package, missing=True)
+        sh(dut, 'test ! -e /etc/vpn-egress-guard/profile.toml')
+        wire(dut, 'subject')
+        recovery(dut)
+        sh(dut, 'mv /var/lib/lab-no-profile /var/lib/lab-bad-update && sync')
+        dut.shutdown()
+    with subtest('bad update cannot start producers, independent console rollback'):
+        dut.start()
+        dut.wait_for_unit(BASE, timeout=BOOT)
+        dut.wait_until_succeeds('systemctl is-failed vpn-controller-guard', timeout=LIMIT)
+        for unit in (*PRODUCERS, WORKER, CONTROL):
+            dut.fail(f'systemctl is-active {unit}', timeout=LIMIT)
+        image(dut, 0)
+        dut.shutdown()
+        assert candidate_package != previous_package
+        boot(fallback, previous_package)
+        wire(fallback, 'subject')
+        recovery(fallback)
+        locked(fallback)
+        finish(peer, 'peer')
+finally:
+    # Serial consoles and QEMU remain available without any IP path.
+    for guest in (control, dut, fallback, peer):
+        guest.crash()

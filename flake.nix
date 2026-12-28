@@ -20,10 +20,14 @@
         unzip patch which file
       ];
       native = [ stdenv.cc stdenv.cc.bintools ] ++ support;
+      lab = import ./qualification { inherit pkgs; module = self.nixosModules.default; };
     in {
       packages.${system}.default = pkgs.callPackage ./nix/package.nix {};
       nixosModules.default = import ./nix/module.nix;
       nixosModules.vpnController = self.nixosModules.default;
+      # The test driver is never a dependency of normal checks or packages.
+      qualification.${system} = lab.evaluation;
+      lib.${system} = { inherit (lab) labPolicy mkQualification; };
       checks.${system} = import ./nix/checks.nix {
         inherit nixpkgs system pkgs;
         module = self.nixosModules.default;

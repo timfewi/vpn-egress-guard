@@ -3,10 +3,10 @@
 **Disabled by default, not deployment instructions.** Importing the NixOS
 module creates no users, units, paths or rules unless explicitly enabled.
 `services.vpnController.enable` also requires the independent `qualifiedHost`
-attestation and compatible host options. That flag cannot replace testing or
-override runtime checks. Nix evaluates synthetic systems without starting
-them. The package default uses the public Cargo source with a separate Nix
-build, not the optimized Bazel artifact. Never transfer evidence between them.
+attestation, `independentRecovery`, compatible host options and the exact
+[archive and review inputs](installation.md). No flag replaces testing or
+overrides runtime checks. Cargo builds are development-only. Never transfer
+evidence between implementations, bundles, projections or policies.
 
 ## Required topology before any activation
 
@@ -71,6 +71,20 @@ An unexpected resume is a fault, not permission to continue using a lease.
    unit privilege and dependency order and requalify. On shutdown stop the
    controller first, close in the worker and stop its process group before
    final guard closure. Drop remains installed until the namespace ends.
+
+## Disposable rehearsal and separate acceptance
+
+The [test driver](../qualification/README.md) uses an independent virtio
+console. With no tunnel login, confirm new and existing recovery SSH over a
+synthetic private wire, stop the subject and cold boot it with no profile.
+Require producer dependencies to hold and the filter to remain closed. A
+second cold boot with a bad credential must leave the **unconditional** base
+and no producers. From the console boot the previous independently reviewed
+image with its own matching policy. Require the previous exact executable
+paths, a new worker session, empty lease, no stale intent, locked status,
+verified SSH and no Direct. A standby VM is a cold-image drill, not evidence
+of rollback on the target disk. Rehearse on real media separately. If no
+compatible previous pair exists, there is no approved upgrade.
 
 Pending external gates: boot with failed filter and malformed inputs, daemon
 and worker death during writes, managed rotation, DNS and route loss, interface
