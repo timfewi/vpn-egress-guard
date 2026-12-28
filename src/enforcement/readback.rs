@@ -4,6 +4,7 @@ mod listing;
 use crate::{
     domain::{
         address::{ALLOW6, DENY4, DENY6},
+        lease::WRITE_BUDGET,
         policy::{CONTROLLER, Flow, Link, Links, Principal, Rule, TUNNEL, Target, UPLINK, rules},
     },
     enforcement::worker::Entry,
@@ -148,12 +149,12 @@ fn expressions(rule: Rule, dialect: Dialect) -> Vec<Value> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Timed {
-    val: u32,
+    val: Value,
     timeout: u64,
     expires: u64,
 }
 
-fn element(value: &Value) -> Result<Entry> {
+fn element(value: &Value, dialect: Dialect, index: Option<u32>) -> Result<Entry> {
     let obj = value.as_object().filter(|v| v.len() == 1).ok_or(FAILED)?;
     let raw = obj.get("elem").filter(|v| v.is_object()).ok_or(FAILED)?;
     let Timed {
@@ -161,6 +162,12 @@ fn element(value: &Value) -> Result<Entry> {
         timeout,
         expires,
     } = serde_json::from_value(raw.clone()).map_err(|_| FAILED)?;
+    let index = match dialect {
+        Dialect::Structural => u32::try_from(val.as_u64().ok_or(FAILED)?).map_err(|_| FAILED)?,
+        // A decimal string is unresolved, not evidence for a numeric grant.
+        Dialect::Native if val == TUNNEL => index.ok_or(FAILED)?,
+        _ => return Err(FAILED),
+    };
     // Installation only requests 1..8 whole seconds. The configured timeout,
     // never the decreasing expiry, must unambiguously identify both units.
     let (scale, rounding_ms) = match timeout {
@@ -168,11 +175,11 @@ fn element(value: &Value) -> Result<Entry> {
         1000..=8000 if timeout.is_multiple_of(1000) => (1, 20),
         _ => return Err(FAILED),
     };
-    if val <= 1 || expires == 0 || expires > timeout || (scale == 1 && expires <= rounding_ms) {
+    if index <= 1 || expires == 0 || expires > timeout || (scale == 1 && expires <= rounding_ms) {
         return Err(FAILED);
     }
     Ok(Entry {
-        index: val,
+        index,
         ttl_ms: timeout * scale,
         remaining_ms: expires * scale,
         rounding_ms,
@@ -181,10 +188,15 @@ fn element(value: &Value) -> Result<Entry> {
 
 /// Inert structural examples only, never a live baseline.
 pub fn parse(bytes: &[u8], links: Option<&Links>) -> Result<View> {
-    decode(bytes, links, Dialect::Structural)
+    decode(bytes, links, Dialect::Structural, None)
 }
 
-fn decode(bytes: &[u8], links: Option<&Links>, dialect: Dialect) -> Result<View> {
+fn decode(
+    bytes: &[u8],
+    links: Option<&Links>,
+    dialect: Dialect,
+    index: Option<u32>,
+) -> Result<View> {
     let mut data = unique_json(bytes).map_err(|_| FAILED)?;
     let root = data
         .as_object_mut()
@@ -253,7 +265,7 @@ fn decode(bytes: &[u8], links: Option<&Links>, dialect: Dialect) -> Result<View>
                 if let Some(elements) = obj.remove("elem") {
                     entry = match elements.as_array().ok_or(FAILED)?.as_slice() {
                         [] => None,
-                        [one] => Some(element(one)?),
+                        [one] => Some(element(one, dialect, index)?),
                         _ => return Err(FAILED),
                     };
                 }
@@ -302,15 +314,70 @@ pub fn observe(
     links: Option<&Links>,
     continuity: bool,
 ) -> Result<View> {
-    if !continuity {
-        return Err(FAILED);
-    }
-    let first = decode(before, links, Dialect::Native)?;
-    let last = decode(after, links, Dialect::Native)?;
-    if !first.identified || !first.same_base(&last) || first.entry.is_some() || last.entry.is_some()
+    bracket(before, listing, after, links, continuity, None)
+}
+
+/// Local evidence, not a wire request. The kernel key remains an ifindex.
+#[derive(Clone, Copy)]
+pub struct Identity {
+    pub expected_index: u32,
+    pub index_before: u32,
+    pub index_after: u32,
+}
+
+pub fn observe_lease(
+    before: &[u8],
+    listing: &[u8],
+    after: &[u8],
+    links: &Links,
+    continuity: bool,
+    identity: Identity,
+    elapsed_ms: u64,
+) -> Result<View> {
+    let index = identity.expected_index;
+    if !(2..=i32::MAX as u32).contains(&index)
+        || identity.index_before != index
+        || identity.index_after != index
+        || elapsed_ms >= WRITE_BUDGET
     {
         return Err(FAILED);
     }
-    listing::verify(listing, &last)?;
+    bracket(
+        before,
+        listing,
+        after,
+        Some(links),
+        continuity,
+        Some((index, elapsed_ms)),
+    )
+}
+
+fn bracket(
+    before: &[u8],
+    listing: &[u8],
+    after: &[u8],
+    links: Option<&Links>,
+    continuity: bool,
+    active: Option<(u32, u64)>,
+) -> Result<View> {
+    if !continuity {
+        return Err(FAILED);
+    }
+    let index = active.map(|(index, _)| index);
+    let first = decode(before, links, Dialect::Native, index)?;
+    let last = decode(after, links, Dialect::Native, index)?;
+    if !first.identified || !first.same_base(&last) {
+        return Err(FAILED);
+    }
+    match (active, first.entry, last.entry) {
+        (None, None, None) => (),
+        (Some((_, elapsed)), Some(a), Some(b))
+            if a.ttl_ms == b.ttl_ms
+                && a.rounding_ms == b.rounding_ms
+                && a.remaining_ms >= b.remaining_ms
+                && a.remaining_ms - b.remaining_ms <= elapsed + b.rounding_ms => {}
+        _ => return Err(FAILED),
+    }
+    listing::verify(listing, &last, first.entry)?;
     Ok(last)
 }

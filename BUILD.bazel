@@ -16,6 +16,7 @@ SUITES = [
     "ipc",
     "lease",
     "lifecycle",
+    "native_lease",
     "native_policy",
     "network",
     "path_evidence",
@@ -71,6 +72,12 @@ rust_binary(
     ],
 )
 
+NFT_EXAMPLES = [
+    "tests/support/nft.rs",
+    "tests/fixtures/closed.json",
+    "tests/fixtures/native.nft",
+]
+
 [rust_test(
     name = suite + "_test",
     srcs = ["tests/" + suite + ".rs"],
@@ -81,11 +88,8 @@ rust_binary(
     compile_data = {
         "profile": ["examples/profile.example.toml"],
         "readback": ["tests/fixtures/closed.json"],
-        "native_policy": [
-            "tests/support/nft.rs",
-            "tests/fixtures/closed.json",
-            "tests/fixtures/native.nft",
-        ],
+        "native_lease": NFT_EXAMPLES,
+        "native_policy": NFT_EXAMPLES,
         "network": ["tests/fixtures/topology.json"],
         "path_evidence": ["tests/fixtures/topology.json"],
         "lease": ["examples/evidence.json"],

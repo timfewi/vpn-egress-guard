@@ -51,10 +51,26 @@ service UID. The worker has no public control listener or HTTP duties.
 4. Verify readback shape, priority, chains, drop policies, rule order and lease
    references. Compare the entire kernel image captured just after installation,
    except metadata and the expiring element. Require exactly the expected
-   index, timeout and a safe positive remaining lifetime. Check both the
-   earliest safe status expiry and latest possible kernel expiry against
-   the original bound. The seconds and milliseconds encodings must be
-   unambiguous. Require a qualified timer resolution and scheduling bound.
+   index, timeout and a safe positive remaining lifetime. The kernel key
+   remains numeric even when the element is printed as `tailscale0`. Before
+   installation (or an active inspection), query that fixed name on the local
+   socket descriptor using SIOCGIFINDEX and confirm the reverse SIOCGIFNAME.
+   Compare to the prepared path and its non-nil worker event stamp. Repeat
+   both directions after JSON, numeric text, JSON. Fail on any lost event,
+   changed stamp, device or name. Do not retry on a new device. An unresolved
+   decimal string is not an index witness. This assumes timely notification,
+   a single namespace and exclusive table ownership. An undelivered change
+   and restoration between samples can evade detection.
+
+   Check both the earliest safe status expiry and latest possible kernel
+   expiry against the original bound. The seconds and milliseconds encodings
+   must be unambiguous. With rounding margin R, residual L and timestamps
+   S (submit), O (observed), report at most S + L - R. O + L + R must cover
+   S + requested TTL without exceeding the oldest start + 10000. Intersect
+   subsequent expiry intervals with this feasible range. Reject an increased
+   residual or changed timeout or units. A passive check never moves the
+   original status end. Require a qualified timer resolution and scheduling
+   bound.
 5. A missing table, lost event, failed acknowledgement, wrong token, replay,
    overdue write, changed base or peer death invalidates the session. Alarm
    without identifiers. Retry physical closure, never reuse the authority of a
@@ -127,3 +143,14 @@ milliseconds. These are injected delays, not performance or packet results.
 * Previous start 100, next target 3100, idle audit due 3300. With no pending
   check the audit wakes at 3080 instead. Commands do not reset this deadline.
   The lead is a scheduling allowance, not a measured latency or extra TTL.
+
+The `native_lease` suite uses the same writer and a synthetic named readback:
+close 470, confirmed and prepared 500, submit 900, observed 1000. A seven-second
+grant reading six seconds has margin 1000, conservative end 5900 and latest
+possible end 8000, inside 10500. Idle reads every 500 through the next target
+3500 and a final check at 5899 return 5900. With no renewal the next audit at
+5900 leads to serial closure confirmed at 5930. Loss of acknowledgement,
+deletion or reuse during install instead causes reconciliation at 1000 and
+confirmation at 1030. A new monitor epoch before submit blocks the install.
+A changed index, implausible timer or missing element on recheck also retires
+the session. These times do not guarantee that any real close will succeed.

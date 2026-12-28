@@ -109,7 +109,13 @@ requires an empty or absent element list. No identified baseline means no grant.
   A partial or contradictory read means unknown, not confirmed closure.
   This is not an atomic snapshot. A change and restoration between samples
   or a change after the last read can evade detection.
-* Only the single lease element varies. Index must exceed 1. Timeout and
+* Only the single lease element varies. Require exactly one named element
+  in all three views on an active read, none on a closed read. Bind the name
+  to a [worker-observed](worker.md) numeric index in 2 through INT_MAX.
+  Neither the name by itself, the old synthetic integer nor a decimal string
+  is evidence. The two JSON residuals must count down or stay level within
+  elapsed time plus one resolution margin. The companion must show the same
+  name and timeout with a residual between those two values. Timeout and
   positive remaining lifetime are a pair, not independently guessed. Accept
   1 through 8 whole seconds (allow 1000 ms error either way) or whole seconds
   in milliseconds from 1000 through 8000 (20 ms error allowance). Reject
@@ -135,4 +141,9 @@ For a closed numeric replay, supply `guard-sim` one JSON object with exactly
 (companion text), `continuity: true` and `lease: null`. The offline bracket uses
 the supplied image twice. A mismatch or lost continuity returns `false`.
 See `tests/support/nft.rs` and `tests/fixtures/native.nft` for an independent
-synthetic example. Neither operation grants access or reads the host.
+synthetic example. For an active replay replace null with an object containing
+integer fields `expected_index`, `index_before`, `index_after`, `ttl_ms`,
+`oldest_ms`, `submitted_ms` and `observed_ms`. See `tests/native_lease.rs` for
+paired time and identity examples including real drift between synthetic
+readings. Only the live adapter takes both independent samples. Neither
+operation grants access or reads the host.

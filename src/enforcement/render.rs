@@ -80,7 +80,10 @@ pub fn base(links: Option<&Links>) -> Result<String, &'static str> {
 
 /// The caller must already have budgeted and rounded down to whole seconds.
 pub fn grant(index: u32, ttl_ms: u64) -> Result<String, &'static str> {
-    if index <= 1 || !(1000..=8000).contains(&ttl_ms) || !ttl_ms.is_multiple_of(1000) {
+    if !(2..=i32::MAX as u32).contains(&index)
+        || !(1000..=8000).contains(&ttl_ms)
+        || !ttl_ms.is_multiple_of(1000)
+    {
         return Err("invalid lease");
     }
     Ok(format!(

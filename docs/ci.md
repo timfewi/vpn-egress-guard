@@ -28,7 +28,7 @@ build sandbox alone to isolate untrusted changes.
    same unique case names **within each suite**. Check Cargo harness boundaries
    and Bazel log labels, not just totals. Empty integration suites, ignored or
    filtered cases, repeated suites, missing logs and mismatched totals fail.
-   Require the same counts as the evidence format (19 suites, 91 cases per
+   Require the same counts as the evidence format (20 suites, 100 cases per
    runner). Zero-case binary harnesses are
    not counted as tests. Add new integration files to `SUITES` and declare
    every included file and child executable in `BUILD.bazel`.

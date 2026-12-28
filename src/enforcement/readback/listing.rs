@@ -1,6 +1,6 @@
 //! Match the complete numeric text dialect against a policy-checked JSON view.
 //! No substring search: a selector in a comment or on a neighbour cannot count.
-use super::{FAILED, Result, TABLE, View};
+use super::{Entry, FAILED, Result, TABLE, TUNNEL, View};
 use serde_json::Value;
 
 fn operand(value: &Value) -> Result<String> {
@@ -58,7 +58,43 @@ fn expression(expr: &Value) -> Result<String> {
     Ok(format!("{selector}{op}{}", operand(right)?))
 }
 
-pub(super) fn verify(bytes: &[u8], view: &View) -> Result<()> {
+fn timer(line: &str, first: Entry, last: Entry) -> Result<()> {
+    let prefix = format!(
+        "elements = {{ \"{TUNNEL}\" timeout {}s expires ",
+        last.ttl_ms / 1000
+    );
+    let text = line
+        .strip_prefix(&prefix)
+        .and_then(|s| s.strip_suffix(" }"))
+        .ok_or(FAILED)?;
+    // Exactly whole seconds, or seconds followed by a millisecond fraction
+    // for a millisecond-resolution pair. No alternate units or signs.
+    let number = |s: &str| -> Result<u64> {
+        let n = s.parse::<u64>().map_err(|_| FAILED)?;
+        (n > 0 && n.to_string() == s).then_some(n).ok_or(FAILED)
+    };
+    let (seconds, millis) = match text.strip_suffix("ms") {
+        Some(raw) if last.rounding_ms == 20 => match raw.split_once('s') {
+            Some((s, m)) => (number(s)?, number(m)?),
+            None => (0, number(raw)?),
+        },
+        _ => (number(text.strip_suffix('s').ok_or(FAILED)?)?, 0),
+    };
+    if seconds > 8 || millis >= 1000 {
+        return Err(FAILED);
+    }
+    let remaining = seconds * 1000 + millis;
+    (last.remaining_ms..=first.remaining_ms)
+        .contains(&remaining)
+        .then_some(())
+        .ok_or(FAILED)
+}
+
+fn expect<'a>(lines: &mut impl Iterator<Item = &'a str>, line: &str) -> Result<()> {
+    (lines.next() == Some(line)).then_some(()).ok_or(FAILED)
+}
+
+pub(super) fn verify(bytes: &[u8], view: &View, first: Option<Entry>) -> Result<()> {
     if bytes.len() > 512 * 1024 || !bytes.is_ascii() {
         return Err(FAILED);
     }
@@ -67,7 +103,6 @@ pub(super) fn verify(bytes: &[u8], view: &View) -> Result<()> {
         .split('\n')
         .map(|s| s.trim_matches([' ', '\t']))
         .filter(|s| !s.is_empty());
-    let mut expect = |line: &str| (lines.next() == Some(line)).then_some(()).ok_or(FAILED);
     let handle = |kind: &str, name: &str| {
         view.base
             .iter()
@@ -75,25 +110,29 @@ pub(super) fn verify(bytes: &[u8], view: &View) -> Result<()> {
             .and_then(|row| row[kind]["handle"].as_u64())
             .ok_or(FAILED)
     };
-    expect(&format!(
-        "table inet {TABLE} {{ # handle {}",
-        handle("table", TABLE)?
-    ))?;
-    expect(&format!(
-        "set lease {{ # handle {}",
-        handle("set", "lease")?
-    ))?;
-    expect("type iface_index")?;
-    expect("flags timeout")?;
-    expect("}")?;
+    expect(
+        &mut lines,
+        &format!("table inet {TABLE} {{ # handle {}", handle("table", TABLE)?),
+    )?;
+    expect(
+        &mut lines,
+        &format!("set lease {{ # handle {}", handle("set", "lease")?),
+    )?;
+    expect(&mut lines, "type iface_index")?;
+    expect(&mut lines, "flags timeout")?;
+    if let Some(last) = view.entry {
+        timer(lines.next().ok_or(FAILED)?, first.ok_or(FAILED)?, last)?;
+    }
+    expect(&mut lines, "}")?;
     for name in ["output", "forward"] {
-        expect(&format!(
-            "chain {name} {{ # handle {}",
-            handle("chain", name)?
-        ))?;
-        expect(&format!(
-            "type filter hook {name} priority 10; policy drop;"
-        ))?;
+        expect(
+            &mut lines,
+            &format!("chain {name} {{ # handle {}", handle("chain", name)?),
+        )?;
+        expect(
+            &mut lines,
+            &format!("type filter hook {name} priority 10; policy drop;"),
+        )?;
         if name == "output" {
             for rule in view.base.iter().filter_map(|row| row.get("rule")) {
                 let expressions = rule["expr"]
@@ -102,16 +141,19 @@ pub(super) fn verify(bytes: &[u8], view: &View) -> Result<()> {
                     .iter()
                     .map(expression)
                     .collect::<Result<Vec<_>>>()?;
-                expect(&format!(
-                    "{} comment {} # handle {}",
-                    expressions.join(" "),
-                    rule["comment"],
-                    rule["handle"]
-                ))?;
+                expect(
+                    &mut lines,
+                    &format!(
+                        "{} comment {} # handle {}",
+                        expressions.join(" "),
+                        rule["comment"],
+                        rule["handle"]
+                    ),
+                )?;
             }
         }
-        expect("}")?;
+        expect(&mut lines, "}")?;
     }
-    expect("}")?;
+    expect(&mut lines, "}")?;
     lines.next().is_none().then_some(()).ok_or(FAILED)
 }

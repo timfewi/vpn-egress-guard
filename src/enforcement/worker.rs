@@ -56,10 +56,16 @@ pub fn admitted<S: Eq, P: Eq>(
         && ttl <= lease::WINDOW
 }
 
+/// Prepared locally. Never accepted as a controller assertion.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Binding {
+    pub index: u32,
+    pub events: Uuid,
+}
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Change {
     Close,
-    Install { index: u32, ttl_ms: u64 },
+    Install { binding: Binding, ttl_ms: u64 },
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Entry {
@@ -67,6 +73,42 @@ pub struct Entry {
     pub ttl_ms: u64,
     pub remaining_ms: u64,
     pub rounding_ms: u64,
+}
+
+impl Entry {
+    fn latest(self, now: u64) -> Option<u64> {
+        now.checked_add(self.remaining_ms)?
+            .checked_add(self.rounding_ms)
+    }
+
+    /// Validate the observed effect, not just the requested duration. Even
+    /// allowing for rounding, a partial timer cannot be the submitted grant.
+    pub fn confirmed(
+        self,
+        index: u32,
+        ttl: u64,
+        oldest: u64,
+        submitted: u64,
+        observed: u64,
+    ) -> Option<u64> {
+        if self.index != index
+            || !(2..=i32::MAX as u32).contains(&index)
+            || self.ttl_ms != ttl
+            || !ttl.is_multiple_of(1000)
+            || self.remaining_ms > ttl
+            || self.latest(observed)? < submitted.checked_add(ttl)?
+        {
+            return None;
+        }
+        lease::acknowledged(
+            oldest,
+            submitted,
+            observed,
+            ttl,
+            self.remaining_ms,
+            self.rounding_ms,
+        )
+    }
 }
 
 /// No public backend accepts policy text. Linux constructs its own transactions
@@ -78,7 +120,10 @@ pub trait Backend {
     fn profile(&self) -> Result<Stamp, &'static str>;
     fn events(&self) -> Result<Uuid, &'static str>;
     fn path(&self) -> impl Future<Output = Result<Observed, &'static str>>;
-    fn inspect(&mut self) -> impl Future<Output = Result<Option<Entry>, &'static str>>;
+    fn inspect(
+        &mut self,
+        expected: Option<Binding>,
+    ) -> impl Future<Output = Result<Option<Entry>, &'static str>>;
     fn write(
         &mut self,
         change: Change,
@@ -90,17 +135,28 @@ struct Prepared {
     proof: Proof,
     events: Uuid,
 }
+impl Prepared {
+    fn binding(self) -> Binding {
+        Binding {
+            index: self.proof.path.index,
+            events: self.events,
+        }
+    }
+}
 #[derive(Clone, Copy)]
 struct Active {
     check: Prepared,
     until: u64,
-    ttl: u64,
+    entry: Entry,
+    earliest: u64,
+    latest: u64,
 }
 
 pub struct Writer {
     epoch: Epoch,
     confirmed: bool,
     last: u64,
+    last_ms: u64,
     pending: Option<Prepared>,
     active: Option<Active>,
 }
@@ -113,6 +169,7 @@ impl Writer {
             },
             confirmed: false,
             last: 0,
+            last_ms: backend.now(),
             pending: None,
             active: None,
         };
@@ -144,41 +201,72 @@ impl Writer {
         self.last = 0;
         Ok(())
     }
-    fn current(&self, backend: &impl Backend, check: Prepared) -> Result<(), &'static str> {
+    fn time(&mut self, backend: &impl Backend) -> Result<u64, &'static str> {
+        let now = backend.now();
+        if now < self.last_ms {
+            return Err(FAILED);
+        }
+        self.last_ms = now;
+        Ok(now)
+    }
+    fn current(&mut self, backend: &impl Backend, check: Prepared) -> Result<(), &'static str> {
         if !backend.live()
+            || check.events.is_nil()
+            || !(2..=i32::MAX as u32).contains(&check.proof.path.index)
             || check.proof.ticket.epoch != self.epoch
             || !backend.resolver_matches(&check.proof.path)
             || backend.profile()? != check.proof.profile
             || backend.events()? != check.events
-            || self.active.is_some_and(|a| backend.now() >= a.until)
         {
+            return Err(FAILED);
+        }
+        let now = self.time(backend)?;
+        if self.active.is_some_and(|a| now >= a.until) {
             return Err(FAILED);
         }
         Ok(())
     }
-    async fn audit(&self, backend: &mut impl Backend) -> Result<(), &'static str> {
+    async fn audit(&mut self, backend: &mut impl Backend) -> Result<(), &'static str> {
         if !self.confirmed || !backend.live() {
             return Err(FAILED);
         }
-        let view = backend.inspect().await?;
+        let start = self.time(backend)?;
+        if let Some(active) = self.active {
+            self.current(backend, active.check)?;
+        }
+        let view = backend
+            .inspect(self.active.map(|a| a.check.binding()))
+            .await?;
+        let now = self.time(backend)?;
+        if now - start >= lease::WRITE_BUDGET {
+            return Err(FAILED);
+        }
         match (self.active, view) {
             (None, None) => (),
-            (Some(active), Some(entry))
+            (Some(mut active), Some(entry))
                 if entry.index == active.check.proof.path.index
                     && entry.remaining_ms > 0
-                    && entry.ttl_ms == active.ttl =>
+                    && entry.remaining_ms <= active.entry.remaining_ms
+                    && entry.rounding_ms == active.entry.rounding_ms
+                    && entry.ttl_ms == active.entry.ttl_ms =>
             {
                 self.current(backend, active.check)?;
-                let latest = backend
-                    .now()
+                let latest = entry.latest(now).ok_or(FAILED)?;
+                let earliest = start
                     .checked_add(entry.remaining_ms)
-                    .and_then(|v| v.checked_add(entry.rounding_ms))
-                    .ok_or(FAILED)?;
-                if latest < active.until
+                    .ok_or(FAILED)?
+                    .saturating_sub(entry.rounding_ms);
+                // Every audit must still describe the same possible expiry.
+                // Never move the original conservative status deadline.
+                active.earliest = active.earliest.max(earliest);
+                active.latest = active.latest.min(latest);
+                if active.latest < active.earliest
                     || latest > lease::deadline(active.check.proof.ticket.start_ms).ok_or(FAILED)?
                 {
                     return Err(FAILED);
                 }
+                active.entry = entry;
+                self.active = Some(active);
             }
             _ => return Err(FAILED),
         }
@@ -227,7 +315,7 @@ impl Writer {
                 let ticket = proof.ticket;
                 if ticket.epoch != self.epoch
                     || ticket.attempt <= self.last
-                    || lease::remaining(ticket.start_ms, backend.now()) == 0
+                    || lease::remaining(ticket.start_ms, self.time(backend)?) == 0
                 {
                     return Err(FAILED);
                 }
@@ -237,7 +325,8 @@ impl Writer {
                     events: observed.events,
                 };
                 self.current(backend, check)?;
-                if observed.path != proof.path
+                if lease::remaining(ticket.start_ms, self.time(backend)?) == 0
+                    || observed.path != proof.path
                     || self.active.is_some_and(|a| {
                         a.check.proof.path != proof.path
                             || a.check.proof.profile != proof.profile
@@ -271,37 +360,38 @@ impl Writer {
                     generation: self.epoch.generation,
                     profile: backend.profile()?,
                 };
-                let submitted = backend.now();
+                let submitted = self.time(backend)?;
                 let maximum = lease::remaining(ticket.start_ms, submitted);
-                if !admitted(backend.live(), proposed, loaded, ttl_ms, maximum)
+                if self.active.is_some_and(|a| submitted >= a.until)
+                    || !admitted(backend.live(), proposed, loaded, ttl_ms, maximum)
                     || !ttl_ms.is_multiple_of(1000)
                 {
                     return Err(FAILED);
                 }
                 let entry = backend
                     .write(Change::Install {
-                        index: proof.path.index,
+                        binding: check.binding(),
                         ttl_ms,
                     })
                     .await?
                     .ok_or(FAILED)?;
                 self.current(backend, check)?;
-                if entry.index != proof.path.index || entry.ttl_ms != ttl_ms {
-                    return Err(FAILED);
-                }
-                let until = lease::acknowledged(
-                    ticket.start_ms,
-                    submitted,
-                    backend.now(),
-                    ttl_ms,
-                    entry.remaining_ms,
-                    entry.rounding_ms,
-                )
-                .ok_or(FAILED)?;
+                let observed = self.time(backend)?;
+                let until = entry
+                    .confirmed(
+                        proof.path.index,
+                        ttl_ms,
+                        ticket.start_ms,
+                        submitted,
+                        observed,
+                    )
+                    .ok_or(FAILED)?;
                 self.active = Some(Active {
                     check,
                     until,
-                    ttl: ttl_ms,
+                    entry,
+                    earliest: submitted.checked_add(ttl_ms).ok_or(FAILED)?,
+                    latest: entry.latest(observed).ok_or(FAILED)?,
                 });
                 Ok(Receipt::Installed { ticket, until })
             }

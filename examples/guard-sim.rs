@@ -225,6 +225,18 @@ fn run(input: Input) -> Result<Value, ()> {
     })
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LeaseObservation {
+    expected_index: u32,
+    index_before: u32,
+    index_after: u32,
+    ttl_ms: u64,
+    oldest_ms: u64,
+    submitted_ms: u64,
+    observed_ms: u64,
+}
+
 fn readback_request(bytes: &[u8]) -> Option<bool> {
     let mut request = unique_json(bytes).ok()?;
     let fields = request.as_object_mut()?;
@@ -235,12 +247,43 @@ fn readback_request(bytes: &[u8]) -> Option<bool> {
     let image = serde_json::to_vec(fields.get("image")?).ok()?;
     match fields.get("kind")?.as_str()? {
         "readback" if fields.len() == 2 => Some(readback::closed(&image, Some(&links)).is_ok()),
-        "nft_observation" if fields.len() == 5 && fields.get("lease")?.is_null() => {
+        "nft_observation" if fields.len() == 5 => {
+            let lease = fields.remove("lease")?;
             let listing = fields.get("listing")?.as_str()?.as_bytes();
             let continuity = fields.get("continuity")?.as_bool()?;
             // Offline continuity represents the bracketing read. The live
             // adapter always obtains two separate images itself.
-            Some(readback::observe(&image, listing, &image, Some(&links), continuity).is_ok())
+            if lease.is_null() {
+                return Some(
+                    readback::observe(&image, listing, &image, Some(&links), continuity).is_ok(),
+                );
+            }
+            if !lease.is_object() {
+                return None;
+            }
+            let obs: LeaseObservation = serde_json::from_value(lease).ok()?;
+            let identity = readback::Identity {
+                expected_index: obs.expected_index,
+                index_before: obs.index_before,
+                index_after: obs.index_after,
+            };
+            let elapsed = obs.observed_ms.checked_sub(obs.submitted_ms)?;
+            let entry = readback::observe_lease(
+                &image, listing, &image, &links, continuity, identity, elapsed,
+            )
+            .ok()?
+            .entry?;
+            Some(
+                entry
+                    .confirmed(
+                        obs.expected_index,
+                        obs.ttl_ms,
+                        obs.oldest_ms,
+                        obs.submitted_ms,
+                        obs.observed_ms,
+                    )
+                    .is_some(),
+            )
         }
         _ => None,
     }

@@ -4,6 +4,7 @@ use crate::{
     enforcement::{
         readback::{self, TABLE, View},
         render,
+        service::Tunnel,
         worker::{Entry, Fence},
     },
     platform::{clock, process},
@@ -42,12 +43,29 @@ impl Filter {
     async fn read(&self) -> Result<Vec<u8>, &'static str> {
         invoke(&["-a", "-j", "-n", "list", "table", "inet", TABLE], &[]).await
     }
-    async fn observe(&self, start: (u64, u64)) -> Result<View, &'static str> {
+    async fn observe(
+        &self,
+        start: (u64, u64),
+        tunnel: Option<Tunnel<'_>>,
+    ) -> Result<View, &'static str> {
         let before = self.read().await?;
         let listing = invoke(&["-a", "-n", "list", "table", "inet", TABLE], &[]).await?;
         let after = self.read().await?;
-        let continuous = lease::continuous(start, clock::sample());
-        let view = readback::observe(&before, &listing, &after, self.links.as_ref(), continuous)?;
+        let identity = tunnel.map(Tunnel::finish).transpose()?;
+        let sampled = clock::sample();
+        let continuous = lease::continuous(start, sampled);
+        let view = match identity {
+            Some(id) => readback::observe_lease(
+                &before,
+                &listing,
+                &after,
+                self.links.as_ref().ok_or(FAILED)?,
+                continuous,
+                id,
+                sampled.0.checked_sub(start.0).ok_or(FAILED)?,
+            )?,
+            None => readback::observe(&before, &listing, &after, self.links.as_ref(), continuous)?,
+        };
         let end = clock::sample();
         if !lease::continuous(start, end) || end.0 - start.0 >= lease::WRITE_BUDGET {
             return Err(FAILED);
@@ -58,12 +76,22 @@ impl Filter {
         self.closed = None;
         let start = clock::sample();
         self.apply(render::base(self.links.as_ref())?).await?;
-        let view = self.observe(start).await?;
+        let view = self.observe(start, None).await?;
         self.closed = Some(view);
         Ok(())
     }
-    pub(super) async fn inspect(&self) -> Result<Option<Entry>, &'static str> {
-        let view = self.observe(clock::sample()).await?;
+    pub(super) async fn inspect(
+        &self,
+        tunnel: Option<Tunnel<'_>>,
+    ) -> Result<Option<Entry>, &'static str> {
+        self.checked(clock::sample(), tunnel).await
+    }
+    async fn checked(
+        &self,
+        start: (u64, u64),
+        tunnel: Option<Tunnel<'_>>,
+    ) -> Result<Option<Entry>, &'static str> {
+        let view = self.observe(start, tunnel).await?;
         if !self.closed.as_ref().is_some_and(|v| v.same_base(&view)) {
             return Err(FAILED);
         }
@@ -71,13 +99,15 @@ impl Filter {
     }
     pub(super) async fn install(
         &self,
-        index: u32,
+        tunnel: Tunnel<'_>,
         ttl: u64,
     ) -> Result<Option<Entry>, &'static str> {
         if self.links.is_none() || self.closed.is_none() {
             return Err(FAILED);
         }
-        self.apply(render::grant(index, ttl)?).await?;
-        self.inspect().await
+        let start = clock::sample();
+        self.apply(render::grant(tunnel.expected.index, ttl)?)
+            .await?;
+        self.checked(start, Some(tunnel)).await
     }
 }

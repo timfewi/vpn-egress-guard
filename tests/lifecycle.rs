@@ -16,7 +16,7 @@ use vpn_egress_guard::{
         policy::DNS4,
         profile::Intent,
     },
-    enforcement::worker::{Backend, Change, Entry, Fence, Writer},
+    enforcement::worker::{Backend, Binding, Change, Entry, Fence, Writer},
     platform::status,
     protocol::worker::{FAILED, Proof, Receipt, Request},
     provider::catalog::{Action, Local},
@@ -245,7 +245,7 @@ impl Backend for Effects {
             },
         })
     }
-    async fn inspect(&mut self) -> Result<Option<Entry>, &'static str> {
+    async fn inspect(&mut self, _: Option<Binding>) -> Result<Option<Entry>, &'static str> {
         self.trace.push((self.now, "read"));
         Ok(self.until.filter(|end| *end > self.now).map(|end| Entry {
             index: 9,
@@ -268,8 +268,9 @@ impl Backend for Effects {
                 self.until = None;
                 self.trace.push((self.now, "confirmed"));
             }
-            Change::Install { index, ttl_ms } => {
-                assert_eq!((index, ttl_ms), (9, 6000));
+            Change::Install { binding, ttl_ms } => {
+                assert_eq!(binding.events, Uuid::from_u128(7));
+                assert_eq!((binding.index, ttl_ms), (9, 6000));
                 self.trace.push((self.now, "submit"));
                 if let Some(lock) = self.on_submit.take() {
                     lock();
@@ -290,7 +291,11 @@ impl Backend for Effects {
                 }
             }
         }
-        self.inspect().await
+        self.inspect(self.until.map(|_| Binding {
+            index: 9,
+            events: Uuid::from_u128(7),
+        }))
+        .await
     }
 }
 async fn prepare() -> (Effects, Writer, Proof) {

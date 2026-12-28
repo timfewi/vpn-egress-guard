@@ -10,7 +10,7 @@ use vpn_egress_guard::{
     domain::machine::{Epoch, Ticket},
     domain::policy::DNS4,
     enforcement::readback as nft,
-    enforcement::worker::{Backend, Change, Entry, Writer},
+    enforcement::worker::{Backend, Binding, Change, Entry, Writer},
     platform::files::CheckedFile,
     protocol::worker::{FAILED, Proof, Receipt, Request},
 };
@@ -95,7 +95,7 @@ impl Backend for Log {
     async fn path(&self) -> Result<Observed, &'static str> {
         Ok(self.sample)
     }
-    async fn inspect(&mut self) -> Result<Option<Entry>, &'static str> {
+    async fn inspect(&mut self, _: Option<Binding>) -> Result<Option<Entry>, &'static str> {
         if self.failure == "missing" {
             Err(FAILED)
         } else {
@@ -107,7 +107,8 @@ impl Backend for Log {
         match change {
             Change::Close if self.failure == "close" => return Err(FAILED),
             Change::Close => self.entry = None,
-            Change::Install { index, ttl_ms } => {
+            Change::Install { binding, ttl_ms } => {
+                let index = binding.index;
                 self.now += self.delay;
                 self.entry = Some(Entry {
                     index,
@@ -194,6 +195,7 @@ async fn ambiguous_completion_is_followed_by_serial_reconciliation() {
         "delay",
     ] {
         let (mut b, mut w, proof) = prepare().await;
+        let events = b.sample.events;
         b.failure = failure;
         if failure == "delay" {
             b.delay = 2000;
@@ -204,7 +206,7 @@ async fn ambiguous_completion_is_followed_by_serial_reconciliation() {
             [
                 Change::Close,
                 Change::Install {
-                    index: 5,
+                    binding: Binding { index: 5, events },
                     ttl_ms: 6000
                 },
                 Change::Close

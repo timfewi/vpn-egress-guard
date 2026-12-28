@@ -3,11 +3,12 @@ use crate::{
     domain::{
         identity::{Observed, Stamp},
         lease::continuous,
-        policy::{CONTROLLER, Links, WORKER},
+        policy::{CONTROLLER, Links, TUNNEL, WORKER},
     },
     enforcement::{
         nft::Filter,
-        worker::{Backend, Change, Entry, Writer},
+        readback::Identity,
+        worker::{Backend, Binding, Change, Entry, Writer},
     },
     platform::{
         clock::{boottime, sample},
@@ -23,6 +24,7 @@ use crate::{
 use rustix::{
     fs::{FlockOperation, Mode, OFlags, flock},
     io::{FdFlags, fcntl_setfd},
+    net::netdevice::{index_to_name, name_to_index},
     process::geteuid,
 };
 use std::{
@@ -108,6 +110,54 @@ struct Linux<'a> {
     channel: OwnedFd,
     clocks: (u64, u64),
 }
+
+/// Local SIOCGIFINDEX/SIOCGIFNAME queries on an existing AF_UNIX fd. Neither
+/// a new socket family nor a name supplied by the controller is needed.
+fn tunnel_index(channel: &OwnedFd) -> Result<u32, &'static str> {
+    let index = name_to_index(channel, TUNNEL).map_err(|_| FAILED)?;
+    if index <= 1 || index_to_name(channel, index).map_err(|_| FAILED)? != TUNNEL {
+        return Err(FAILED);
+    }
+    Ok(index)
+}
+
+pub(super) struct Tunnel<'a> {
+    pub(super) expected: Binding,
+    index_before: u32,
+    channel: &'a OwnedFd,
+    monitor: &'a Monitor,
+}
+impl Linux<'_> {
+    fn tunnel(&self, expected: Binding) -> Result<Tunnel<'_>, &'static str> {
+        let index_before = tunnel_index(&self.channel)?;
+        if expected.events.is_nil()
+            || index_before != expected.index
+            || expected.events != self.events()?
+        {
+            return Err(FAILED);
+        }
+        Ok(Tunnel {
+            expected,
+            index_before,
+            channel: &self.channel,
+            monitor: self.monitor,
+        })
+    }
+}
+impl Tunnel<'_> {
+    pub(super) fn finish(self) -> Result<Identity, &'static str> {
+        let index_after = tunnel_index(self.channel)?;
+        if self.expected.events != self.monitor.stamp()? {
+            return Err(FAILED);
+        }
+        Ok(Identity {
+            expected_index: self.expected.index,
+            index_before: self.index_before,
+            index_after,
+        })
+    }
+}
+
 impl Backend for Linux<'_> {
     fn resolver_matches(&self, path: &crate::domain::identity::Path) -> bool {
         routes::same_resolver(path)
@@ -129,8 +179,9 @@ impl Backend for Linux<'_> {
     async fn path(&self) -> Result<Observed, &'static str> {
         routes::sample(self.monitor).await
     }
-    async fn inspect(&mut self) -> Result<Option<Entry>, &'static str> {
-        self.filter.inspect().await
+    async fn inspect(&mut self, expected: Option<Binding>) -> Result<Option<Entry>, &'static str> {
+        let tunnel = expected.map(|binding| self.tunnel(binding)).transpose()?;
+        self.filter.inspect(tunnel).await
     }
     async fn write(&mut self, change: Change) -> Result<Option<Entry>, &'static str> {
         match change {
@@ -138,7 +189,9 @@ impl Backend for Linux<'_> {
                 self.filter.reset().await?;
                 Ok(None)
             }
-            Change::Install { index, ttl_ms } => self.filter.install(index, ttl_ms).await,
+            Change::Install { binding, ttl_ms } => {
+                self.filter.install(self.tunnel(binding)?, ttl_ms).await
+            }
         }
     }
 }
