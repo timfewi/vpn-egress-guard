@@ -172,6 +172,9 @@ struct Interruptible<'a, A> {
     api: &'a A,
 }
 impl<A: Local> Local for Interruptible<'_, A> {
+    fn supports(&self, version: &str) -> bool {
+        self.api.supports(version)
+    }
     async fn exchange(&self, action: Action) -> Result<Vec<u8>> {
         match action {
             Action::Patch(_) => self.api.exchange(action).await,

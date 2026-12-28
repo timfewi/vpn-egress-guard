@@ -137,6 +137,7 @@ impl Controller {
                 || self.current() && call.current(),
             )
             .await?;
+        self.selected = expected;
         self.intent = Some(intent);
         Ok(())
     }

@@ -109,6 +109,9 @@ struct Linux<'a> {
     clocks: (u64, u64),
 }
 impl Backend for Linux<'_> {
+    fn resolver_matches(&self, path: &crate::domain::identity::Path) -> bool {
+        routes::same_resolver(path)
+    }
     fn live(&self) -> bool {
         self.peer.uid() == Ok(CONTROLLER)
             && wire::connected(&self.channel)

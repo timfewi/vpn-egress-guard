@@ -7,5 +7,6 @@ pub(crate) mod process;
 pub(crate) mod profile;
 pub mod routes;
 pub mod status;
+mod topology;
 pub mod watch;
 pub mod wire;

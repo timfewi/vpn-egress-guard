@@ -194,6 +194,9 @@ impl Effects {
     }
 }
 impl Backend for Effects {
+    fn resolver_matches(&self, path: &Path) -> bool {
+        path.resolver_stamp == self.profile
+    }
     fn now(&self) -> u64 {
         self.now
     }
@@ -215,6 +218,10 @@ impl Backend for Effects {
             events: self.events()?,
             path: Path {
                 index: 9,
+                uplink: 2,
+                gateway4: "192.0.2.1".parse().unwrap(),
+                gateway6: "fe80::1".parse().unwrap(),
+                resolver_stamp: self.profile,
                 v4: "100.64.0.2".parse().unwrap(),
                 v6: "fd7a:115c:a1e0::2".parse().unwrap(),
                 resolver: DNS4.into(),

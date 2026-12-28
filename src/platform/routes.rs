@@ -2,17 +2,17 @@
 //! brackets every sample so a transient change and return still invalidates it.
 use crate::{
     domain::{
-        address::contains,
-        identity::{Observed, Path},
-        policy::{CONTROLLER, DNS4, DNS6, TUNNEL},
+        identity::{Observed, Path, Stamp},
+        policy::{CONTROLLER, DNS4, DNS6},
     },
-    platform::{files, process, watch::Monitor},
+    platform::{files, process, topology, watch::Monitor},
+    protocol::unique_json,
 };
 use serde_json::Value;
 use std::{future::Future, net::IpAddr, time::Duration};
 use uuid::Uuid;
 
-const BAD: &str = "unqualified network path";
+pub(super) const BAD: &str = "unqualified network path";
 const SAMPLE_APP: u32 = 65534;
 const RESOLVER: &[&str] = &["etc", "resolv.conf"];
 
@@ -22,14 +22,17 @@ pub enum Query {
     Table(bool),
     Rules(bool),
     Lookup(IpAddr, u32),
-    Resolver,
 }
 pub trait Source: Sync {
+    fn resolver_file(&self) -> Result<(Vec<u8>, Stamp), &'static str>;
     fn stamp(&self) -> Result<Uuid, &'static str>;
     fn read(&self, query: Query) -> impl Future<Output = Result<Vec<u8>, &'static str>> + Send;
 }
 
 impl Source for Monitor {
+    fn resolver_file(&self) -> Result<(Vec<u8>, Stamp), &'static str> {
+        files::system_file(RESOLVER, 4096).map_err(|_| BAD)
+    }
     fn stamp(&self) -> Result<Uuid, &'static str> {
         Monitor::stamp(self)
     }
@@ -37,7 +40,7 @@ impl Source for Monitor {
         let family = |v6: bool| if v6 { "-6" } else { "-4" };
         let (target, user);
         let args: &[&str] = match query {
-            Query::Link => &["-j", "link", "show", "dev", TUNNEL],
+            Query::Link => &["-j", "-d", "link", "show"],
             Query::Table(v6) => &["-j", family(v6), "route", "show", "table", "all"],
             Query::Rules(v6) => &["-j", family(v6), "rule", "show"],
             Query::Lookup(ip, uid) => {
@@ -53,11 +56,6 @@ impl Source for Monitor {
                     &user,
                 ]
             }
-            Query::Resolver => {
-                return files::system_file(RESOLVER, 4096)
-                    .map(|p| p.0)
-                    .map_err(|_| BAD);
-            }
         };
         process::invoke(
             tokio::process::Command::new("/run/current-system/sw/bin/ip"),
@@ -71,7 +69,11 @@ impl Source for Monitor {
 }
 
 pub fn resolver(bytes: &[u8]) -> Result<IpAddr, &'static str> {
-    if bytes.len() > 4096 {
+    if bytes.len() > 4096
+        || bytes
+            .iter()
+            .any(|b| !b.is_ascii_graphic() && !matches!(*b, b' ' | b'\t' | b'\n'))
+    {
         return Err(BAD);
     }
     let mut selected = None;
@@ -95,153 +97,27 @@ pub fn resolver(bytes: &[u8]) -> Result<IpAddr, &'static str> {
 
 async fn rows(s: &impl Source, q: Query) -> Result<Vec<Value>, &'static str> {
     let bytes = s.read(q).await?;
-    if bytes.len() > 512 * 1024 {
+    let Value::Array(data) = unique_json(&bytes).map_err(|_| BAD)? else {
         return Err(BAD);
-    }
-    let data: Vec<Value> = serde_json::from_slice(&bytes).map_err(|_| BAD)?;
-    if data.is_empty() || data.len() > 4096 || data.iter().any(|r| !r.is_object()) {
+    };
+    if data.is_empty() || data.len() > 4096 || !data.iter().all(Value::is_object) {
         return Err(BAD);
     }
     Ok(data)
 }
 
-async fn link(s: &impl Source) -> Result<u32, &'static str> {
-    let [item]: [Value; 1] = rows(s, Query::Link).await?.try_into().map_err(|_| BAD)?;
-    let flags = item["flags"].as_array().ok_or(BAD)?;
-    if item["ifname"] != TUNNEL
-        || !["UP", "LOWER_UP"]
-            .iter()
-            .all(|f| flags.iter().any(|v| v == f))
-    {
-        return Err(BAD);
-    }
-    let index = u32::try_from(item["ifindex"].as_u64().ok_or(BAD)?).map_err(|_| BAD)?;
-    if index <= 1 {
-        return Err(BAD);
-    }
-    Ok(index)
-}
-fn managed(table: &Value) -> bool {
-    table == 52 || table == "52"
-}
-fn check_tables(rows: Vec<Value>, v6: bool) -> Result<(), &'static str> {
-    let mut found = false;
-    for row in rows {
-        if row.get("nexthops").is_some() || row.get("nhid").is_some() {
-            return Err(BAD);
-        }
-        if row["dev"] != TUNNEL {
-            continue;
-        }
-        let prefix = row["dst"].as_str().ok_or(BAD)?;
-        if prefix == "default" {
-            if found
-                || !managed(&row["table"])
-                || row.get("gateway").is_some()
-                || row.get("type").is_some_and(|t| t != "unicast")
-            {
-                return Err(BAD);
-            }
-            found = true;
-        } else {
-            // No routed LAN or public subnets. Only host/mesh service prefixes
-            // and link-local plumbing can coexist with the managed default.
-            let (addr, bits) = prefix
-                .split_once('/')
-                .unwrap_or((prefix, if v6 { "128" } else { "32" }));
-            let ip: IpAddr = addr.parse().map_err(|_| BAD)?;
-            let bits: u32 = bits.parse().map_err(|_| BAD)?;
-            let allowed = if v6 {
-                (bits >= 48 && contains("fd7a:115c:a1e0::/48", ip))
-                    || (bits >= 10 && contains("fe80::/10", ip))
-                    || (bits >= 8 && contains("ff00::/8", ip))
-            } else {
-                bits >= 10 && contains("100.64.0.0/10", ip)
-            };
-            if !allowed || ip.is_ipv6() != v6 || bits > if v6 { 128 } else { 32 } {
-                return Err(BAD);
-            }
-        }
-    }
-    found.then_some(()).ok_or(BAD)
-}
-fn check_rules(rows: Vec<Value>) -> Result<(), &'static str> {
-    let mut lookup = false;
-    for row in rows {
-        // Reject UID, protocol, port, input/output device, goto, VRF and
-        // destination-specific routing. Only unmarked paths are qualified.
-        if row.as_object().ok_or(BAD)?.keys().any(|k| {
-            !matches!(
-                k.as_str(),
-                "priority"
-                    | "src"
-                    | "dst"
-                    | "table"
-                    | "fwmark"
-                    | "fwmask"
-                    | "protocol"
-                    | "action"
-                    | "type"
-            )
-        }) || ["src", "dst"]
-            .iter()
-            .any(|k| row.get(*k).is_some_and(|v| v != "all"))
-        {
-            return Err(BAD);
-        }
-        if row.get("fwmark").is_some() {
-            if !(row["fwmark"] == "0x80000" || row["fwmark"] == 524288)
-                || !(row["fwmask"] == "0xff0000" || row["fwmask"] == 16711680)
-            {
-                return Err(BAD);
-            }
-        } else if managed(&row["table"]) {
-            lookup = true;
-        } else if !["local", "main", "default", "255", "254", "253"]
-            .iter()
-            .any(|t| row["table"] == *t)
-            && !matches!(row["table"].as_u64(), Some(253..=255))
-        {
-            return Err(BAD);
-        }
-    }
-    lookup.then_some(()).ok_or(BAD)
-}
-
 async fn lookup(s: &impl Source, ip: IpAddr, uid: u32) -> Result<IpAddr, &'static str> {
-    let [row]: [Value; 1] = rows(s, Query::Lookup(ip, uid))
-        .await?
-        .try_into()
-        .map_err(|_| BAD)?;
-    if row["dev"] != TUNNEL
-        || !managed(&row["table"])
-        || row["uid"] != uid
-        || row["dst"].as_str().and_then(|s| s.parse::<IpAddr>().ok()) != Some(ip)
-        || row.get("gateway").is_some()
-        || row.get("type").is_some_and(|v| v != "unicast")
-    {
+    let rows = rows(s, Query::Lookup(ip, uid)).await?;
+    let [row] = rows.as_slice() else {
         return Err(BAD);
-    }
-    let source: IpAddr = row["prefsrc"]
-        .as_str()
-        .ok_or(BAD)?
-        .parse()
-        .map_err(|_| BAD)?;
-    let range = if ip.is_ipv6() {
-        "fd7a:115c:a1e0::/48"
-    } else {
-        "100.64.0.0/10"
     };
-    if !contains(range, source) || source == DNS4 || source == DNS6 {
-        return Err(BAD);
-    }
-    Ok(source)
+    topology::lookup(row, ip, uid)
 }
 async fn matching(s: &impl Source, ip: IpAddr) -> Result<IpAddr, &'static str> {
     let (a, b) = tokio::try_join!(lookup(s, ip, SAMPLE_APP), lookup(s, ip, CONTROLLER))?;
     (a == b).then_some(a).ok_or(BAD)
 }
-async fn family(s: &impl Source, v6: bool) -> Result<IpAddr, &'static str> {
+async fn family(s: &impl Source, v6: bool) -> Result<(IpAddr, IpAddr), &'static str> {
     // Route lookups only. No packets are sent to these public sentinels.
     let target: IpAddr = if v6 { "2620:fe::fe" } else { "9.9.9.9" }
         .parse()
@@ -251,33 +127,53 @@ async fn family(s: &impl Source, v6: bool) -> Result<IpAddr, &'static str> {
         rows(s, Query::Rules(v6)),
         matching(s, target)
     )?;
-    check_tables(tables, v6)?;
-    check_rules(rules)?;
-    Ok(source)
+    topology::rules(&rules, v6)?;
+    let gateway = topology::routes(&tables, v6, source)?;
+    Ok((source, gateway))
 }
 
 pub async fn sample(s: &impl Source) -> Result<Observed, &'static str> {
     let events = s.stamp()?;
-    let resolver = resolver(&s.read(Query::Resolver).await?)?;
-    let (index, v4, v6, dns) = tokio::try_join!(
-        link(s),
+    let (bytes, resolver_stamp) = s.resolver_file()?;
+    let resolver = resolver(&bytes)?;
+    let (links, (v4, gateway4), (v6, gateway6), dns4, dns6) = tokio::try_join!(
+        rows(s, Query::Link),
         family(s, false),
         family(s, true),
-        matching(s, resolver)
+        matching(s, DNS4.into()),
+        matching(s, DNS6.into())
     )?;
-    if events != s.stamp()? || dns != if resolver.is_ipv6() { v6 } else { v4 } {
+    let (index, uplink) = topology::links(&links)?;
+    if v4 != dns4
+        || v6 != dns6
+        || (bytes, resolver_stamp) != s.resolver_file()?
+        || events.is_nil()
+        || events != s.stamp()?
+    {
         return Err(BAD);
     }
-    let (IpAddr::V4(v4), IpAddr::V6(v6)) = (v4, v6) else {
+    let (IpAddr::V4(v4), IpAddr::V6(v6), IpAddr::V4(gateway4), IpAddr::V6(gateway6)) =
+        (v4, v6, gateway4, gateway6)
+    else {
         return Err(BAD);
     };
     Ok(Observed {
         path: Path {
             index,
+            uplink,
             v4,
             v6,
+            gateway4,
+            gateway6,
             resolver,
+            resolver_stamp,
         },
         events,
+    })
+}
+
+pub(crate) fn same_resolver(path: &Path) -> bool {
+    files::system_file(RESOLVER, 4096).is_ok_and(|(bytes, stamp)| {
+        stamp == path.resolver_stamp && resolver(&bytes) == Ok(path.resolver)
     })
 }

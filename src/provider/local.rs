@@ -16,6 +16,9 @@ const BUDGET: Duration = Duration::from_millis(750);
 
 pub(crate) struct SystemApi;
 impl Local for SystemApi {
+    fn supports(&self, version: &str) -> bool {
+        version == "1.106.5"
+    }
     async fn exchange(&self, action: Action) -> Result<Vec<u8>, &'static str> {
         timeout(BUDGET, async {
             let socket = UnixStream::connect("/run/tailscale/tailscaled.sock")

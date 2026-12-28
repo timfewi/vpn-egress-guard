@@ -1,0 +1,49 @@
+{
+  "links": [
+    {"ifindex":1,"ifname":"lo","link_type":"loopback","operstate":"UNKNOWN","flags":["LOOPBACK","UP","LOWER_UP"]},
+    {"ifindex":2,"ifname":"uplink0","link_type":"ether","operstate":"UP","flags":["BROADCAST","MULTICAST","UP","LOWER_UP"]},
+    {"ifindex":6,"ifname":"tailscale0","link_type":"none","operstate":"UNKNOWN","flags":["POINTOPOINT","MULTICAST","NOARP","UP","LOWER_UP"],"linkinfo":{"info_kind":"tun","info_data":{"type":"tun"}}}
+  ],
+  "4": {
+    "source":"100.77.1.4",
+    "rules":[
+      {"priority":0,"src":"all","table":"local"},
+      {"priority":5210,"src":"all","fwmark":"0x80000","fwmask":"0xff0000","table":"main"},
+      {"priority":5230,"src":"all","fwmark":"0x80000","fwmask":"0xff0000","table":"default"},
+      {"priority":5250,"src":"all","fwmark":"0x80000","fwmask":"0xff0000","action":"unreachable"},
+      {"priority":5270,"src":"all","table":"52"},
+      {"priority":32766,"src":"all","table":"main"},
+      {"priority":32767,"src":"all","table":"default"}
+    ],
+    "routes":[
+      {"table":52,"dst":"default","dev":"tailscale0"},
+      {"table":52,"dst":"100.77.1.1","dev":"tailscale0"},
+      {"table":"main","dst":"default","dev":"uplink0","gateway":"192.0.2.1","protocol":"static"},
+      {"table":"main","dst":"192.0.2.0/24","dev":"uplink0","protocol":"kernel","scope":"link","prefsrc":"192.0.2.2"},
+      {"table":"local","dst":"127.0.0.1","dev":"lo","type":"local"},
+      {"table":"local","dst":"192.0.2.2","dev":"uplink0","type":"local"},
+      {"table":"local","dst":"100.77.1.4","dev":"tailscale0","type":"local"}
+    ]
+  },
+  "6": {
+    "source":"fd7a:115c:a1e0::4",
+    "rules":[
+      {"priority":0,"src":"all","table":255},
+      {"priority":5210,"src":"all","fwmark":524288,"fwmask":16711680,"table":254},
+      {"priority":5230,"src":"all","fwmark":524288,"fwmask":16711680,"table":253},
+      {"priority":5250,"src":"all","fwmark":524288,"fwmask":16711680,"action":"unreachable"},
+      {"priority":5270,"src":"all","table":52},
+      {"priority":32766,"src":"all","table":254}
+    ],
+    "routes":[
+      {"table":52,"dst":"default","dev":"tailscale0"},
+      {"table":52,"dst":"fd7a:115c:a1e0::/48","dev":"tailscale0"},
+      {"dst":"default","dev":"uplink0","gateway":"fe80::1","protocol":"static"},
+      {"dst":"2001:db8:1::/64","dev":"uplink0","protocol":"kernel","metric":256},
+      {"table":"local","dst":"::1","dev":"lo","type":"local"},
+      {"table":"local","dst":"2001:db8:1::2","dev":"uplink0","type":"local"},
+      {"table":"local","dst":"fd7a:115c:a1e0::4","dev":"tailscale0","type":"local"},
+      {"table":"local","dst":"ff00::/8","dev":"tailscale0","type":"multicast"}
+    ]
+  }
+}

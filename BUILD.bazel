@@ -17,6 +17,7 @@ SUITES = [
     "lease",
     "lifecycle",
     "network",
+    "path_evidence",
     "policy",
     "profile",
     "provider",
@@ -79,6 +80,8 @@ rust_binary(
     compile_data = {
         "profile": ["examples/profile.example.toml"],
         "readback": ["tests/fixtures/closed.json"],
+        "network": ["tests/fixtures/topology.json"],
+        "path_evidence": ["tests/fixtures/topology.json"],
         "lease": ["examples/evidence.json"],
         "regression": ["examples/evidence.json"],
         "policy": glob(["systemd/**"]),

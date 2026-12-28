@@ -25,7 +25,7 @@ pub(crate) fn https_client(
         .tls_sslkeylogfile(false)
         .https_only(true)
         .resolve(name, target)
-        .interface("tailscale0")
+        .interface(crate::domain::policy::TUNNEL)
         .local_address(source)
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())

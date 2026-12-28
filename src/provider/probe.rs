@@ -73,9 +73,20 @@ impl Web for Https {
         };
         // Use the same qualified resolver as applications. Refuse non-global
         // destinations and pin this exact address while retaining TLS SNI.
-        let target = tokio::net::lookup_host((host, 443))
+        let mut candidates = tokio::net::lookup_host((host, 443))
             .await
             .map_err(|_| FAILED)?
+            .take(33)
+            .collect::<Vec<_>>();
+        if candidates.len() > 32
+            || candidates
+                .iter()
+                .any(|a| a.port() != 443 || !unicast(a.ip()))
+        {
+            return Err(FAILED);
+        }
+        let target = candidates
+            .drain(..)
             .find(|a| family.accepts(a.ip()))
             .ok_or(FAILED)?;
         let client = tls::https_client(source, host, target).map_err(|_| FAILED)?;
@@ -86,6 +97,7 @@ impl Web for Https {
             .await
             .map_err(|_| FAILED)?;
         if response.remote_addr() != Some(target)
+            || response.headers().contains_key("content-encoding")
             || response.status().as_u16() != 200
             || response
                 .content_length()

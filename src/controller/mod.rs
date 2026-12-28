@@ -23,7 +23,10 @@ use crate::{
         status::EXPORT,
         worker::FAILED,
     },
-    provider::{Snapshot, catalog::Catalog},
+    provider::{
+        Snapshot,
+        catalog::{Catalog, Exit},
+    },
 };
 use commands::{Call, accept, listener};
 use scheduler::{Dispatch, Interlock, Scheduler};
@@ -52,6 +55,7 @@ struct Controller {
     catalog: Catalog,
     boot: Uuid,
     intent: Option<Intent>,
+    selected: Option<Exit>,
     pending: Option<Check>,
     next: u64,
 }
@@ -88,6 +92,7 @@ impl Controller {
     async fn close(&mut self, select: bool) -> Result<()> {
         self.cancel();
         self.intent = None;
+        self.selected = None;
         let epoch = if select {
             self.machine.select().ok_or(FAILED)?
         } else {
@@ -226,6 +231,7 @@ async fn launch(listener: UnixListener) -> Result<()> {
         monitor: Arc::new(Monitor::open()?),
         catalog: Catalog::default(),
         intent: None,
+        selected: None,
         pending: None,
         next: 0,
     };

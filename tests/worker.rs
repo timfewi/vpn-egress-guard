@@ -43,6 +43,10 @@ impl Log {
                 events: Uuid::new_v4(),
                 path: Path {
                     index: 5,
+                    uplink: 2,
+                    gateway4: "192.0.2.1".parse().unwrap(),
+                    gateway6: "fe80::1".parse().unwrap(),
+                    resolver_stamp: stamp(),
                     v4: "100.77.1.8".parse().unwrap(),
                     v6: "fd7a:115c:a1e0::8".parse().unwrap(),
                     resolver: DNS4.into(),
@@ -69,6 +73,9 @@ impl Log {
     }
 }
 impl Backend for Log {
+    fn resolver_matches(&self, path: &Path) -> bool {
+        path.resolver_stamp == self.sample.path.resolver_stamp
+    }
     fn live(&self) -> bool {
         self.live
     }
@@ -149,6 +156,7 @@ async fn only_current_authenticated_proof_can_open() {
         "generation",
         "attempt",
         "snapshot",
+        "resolver_replaced",
         "route",
         "events",
         "missing",
@@ -164,6 +172,7 @@ async fn only_current_authenticated_proof_can_open() {
             "generation" => proof.ticket.epoch.generation += 1,
             "attempt" => proof.ticket.attempt += 1,
             "snapshot" => proof.path.index += 1,
+            "resolver_replaced" => b.sample.path.resolver_stamp = stamp(),
             "route" => b.sample.path.index += 1,
             "events" => b.sample.events = Uuid::new_v4(),
             "queue" => b.now += 2001,

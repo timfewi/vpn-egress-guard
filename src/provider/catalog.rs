@@ -40,6 +40,10 @@ impl Action {
 }
 
 pub trait Local: Sync {
+    /// Schema compatibility is not sufficient for a production deployment.
+    fn supports(&self, version: &str) -> bool {
+        supported(version)
+    }
     fn exchange(
         &self,
         action: Action,
@@ -50,6 +54,8 @@ pub trait Local: Sync {
 pub struct Exit {
     pub id: String,
     pub relay: String,
+    // A re-key invalidates both an issued handle and an in-flight sample.
+    directory_key: String,
 }
 
 #[derive(Clone, Eq, PartialEq)]
@@ -79,6 +85,8 @@ struct Peer {
     live: bool,
     #[serde(rename = "ExitNodeOption", default)]
     offered: bool,
+    #[serde(rename = "Expired", default)]
+    expired: bool,
 }
 
 fn normalize(name: &str) -> String {
@@ -116,13 +124,16 @@ impl<'de> Deserialize<'de> for Offers {
                 let mut exits = Vec::new();
                 while let Some((key, Object(peer))) = map.next_entry::<String, Object<Peer>>()? {
                     if key.is_empty()
-                        || !keys.insert(key)
+                        || key.len() > 128
+                        || !key.bytes().all(|c| c.is_ascii_graphic())
+                        || !keys.insert(key.clone())
                         || !valid_id(&peer.stable)
                         || !ids.insert(peer.stable.clone())
                     {
                         return Err(M::Error::custom(INVALID));
                     }
                     if peer.live
+                        && !peer.expired
                         && peer.offered
                         && let Some(relay) = approved(&peer.dns)
                     {
@@ -132,6 +143,7 @@ impl<'de> Deserialize<'de> for Offers {
                         exits.push(Exit {
                             id: peer.stable,
                             relay,
+                            directory_key: key,
                         });
                     }
                 }
@@ -164,28 +176,23 @@ struct Report {
 }
 
 fn supported(version: &str) -> bool {
-    let core = match version.split_once('-') {
-        None => version,
-        Some((core, tag)) if !tag.is_empty() && tag.bytes().all(|b| b.is_ascii_graphic()) => core,
-        _ => return false,
-    };
-    let Some((branch, patch)) = core.rsplit_once('.') else {
+    let Some((branch, patch)) = version.rsplit_once('.') else {
         return false;
     };
-    let minimum = match branch {
-        "1.102" => 3,
-        "1.104" => 4,
-        "1.106" => 5,
+    let patches = match branch {
+        "1.102" => 3..=3,
+        "1.104" => 4..=6,
+        "1.106" => 5..=7,
         _ => return false,
     };
     patch
         .parse::<u32>()
-        .is_ok_and(|n| n >= minimum && patch == n.to_string())
+        .is_ok_and(|n| patches.contains(&n) && patch == n.to_string())
 }
 
 async fn report(api: &impl Local) -> Result<Report, &'static str> {
     let data: Report = fetch(api, Action::Status).await?;
-    if data.state != "Running" || !supported(&data.version) {
+    if data.state != "Running" || !supported(&data.version) || !api.supports(&data.version) {
         return Err(UNAVAILABLE);
     }
     Ok(data)

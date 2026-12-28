@@ -181,6 +181,17 @@ fn no_resolver_fallback_even_if_first_server_is_safe() {
 
 struct Kernel(&'static str, AtomicU8);
 impl Source for Kernel {
+    fn resolver_file(
+        &self,
+    ) -> Result<(Vec<u8>, vpn_egress_guard::domain::identity::Stamp), &'static str> {
+        Ok((
+            b"nameserver 100.100.100.100".to_vec(),
+            serde_json::from_str(
+                r#"{"device":1,"inode":2,"length":25,"change":[1,1],"modified":[1,1]}"#,
+            )
+            .unwrap(),
+        ))
+    }
     fn stamp(&self) -> Result<Uuid, &'static str> {
         if self.0 == "loss" {
             return Err("lost monitor");
@@ -192,17 +203,28 @@ impl Source for Kernel {
         }))
     }
     async fn read(&self, q: Query) -> Result<Vec<u8>, &'static str> {
+        let mut fixture: serde_json::Value =
+            serde_json::from_str(include_str!("fixtures/topology.json")).unwrap();
         let rows = match q {
             Query::Link => {
-                json!([{"ifname":"tailscale0","ifindex":6,"flags":["LOWER_UP",if self.0=="down"{"DOWN"}else{"UP"}]}])
-            }
-            Query::Table(v6) => match self.0 {
-                "subnet" => {
-                    json!([{"dev":"tailscale0","dst":"default","table":52},{"dev":"tailscale0","dst":"21.4.0.0/16","table":52}])
+                if self.0 == "down" {
+                    fixture["links"][2]["flags"][3] = json!("DOWN");
                 }
-                "missing" if v6 => json!([]),
-                _ => json!([{"dev":"tailscale0","dst":"default","table":"52"}]),
-            },
+                fixture["links"].take()
+            }
+            Query::Table(v6) => {
+                let mut routes = fixture[if v6 { "6" } else { "4" }]["routes"].take();
+                if self.0 == "subnet" && !v6 {
+                    routes
+                        .as_array_mut()
+                        .unwrap()
+                        .push(json!({"dev":"tailscale0","dst":"21.4.0.0/16","table":52}));
+                }
+                if self.0 == "missing" && v6 {
+                    routes = json!([]);
+                }
+                routes
+            }
             Query::Lookup(ip, uid) => {
                 let mut src = if ip.is_ipv6() {
                     "fd7a:115c:a1e0::4"
@@ -220,14 +242,13 @@ impl Source for Kernel {
                     };
                 json!([{"dst":ip,"uid":uid,"prefsrc":src,"table":52,"dev":dev}])
             }
-            Query::Rules(_) => {
+            Query::Rules(v6) => {
+                let mut rules = fixture[if v6 { "6" } else { "4" }]["rules"].take();
                 if self.0 == "uid" {
-                    json!([{"src":"all","table":52,"uidrange":"1-100"}])
-                } else {
-                    json!([{"src":"all","table":52}])
+                    rules[4]["uidrange"] = json!("1-100");
                 }
+                rules
             }
-            Query::Resolver => return Ok(b"nameserver 100.100.100.100".to_vec()),
         };
         Ok(rows.to_string().into_bytes())
     }

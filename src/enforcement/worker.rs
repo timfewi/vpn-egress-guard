@@ -72,6 +72,7 @@ pub struct Entry {
 /// No public backend accepts policy text. Linux constructs its own transactions
 /// and samples elapsed time, policy, routes and kernel readback locally.
 pub trait Backend {
+    fn resolver_matches(&self, path: &crate::domain::identity::Path) -> bool;
     fn live(&self) -> bool;
     fn now(&self) -> u64;
     fn profile(&self) -> Result<Stamp, &'static str>;
@@ -146,6 +147,7 @@ impl Writer {
     fn current(&self, backend: &impl Backend, check: Prepared) -> Result<(), &'static str> {
         if !backend.live()
             || check.proof.ticket.epoch != self.epoch
+            || !backend.resolver_matches(&check.proof.path)
             || backend.profile()? != check.proof.profile
             || backend.events()? != check.events
             || self.active.is_some_and(|a| backend.now() >= a.until)

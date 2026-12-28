@@ -17,9 +17,13 @@ pub struct Stamp {
 #[serde(deny_unknown_fields)]
 pub struct Path {
     pub index: u32,
+    pub uplink: u32,
     pub v4: Ipv4Addr,
     pub v6: Ipv6Addr,
     pub resolver: IpAddr,
+    pub resolver_stamp: Stamp,
+    pub gateway4: Ipv4Addr,
+    pub gateway6: Ipv6Addr,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Observed {

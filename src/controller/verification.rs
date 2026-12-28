@@ -45,7 +45,13 @@ impl Controller {
                 .interlock
                 .read(provider::snapshot(&SystemApi, &*monitor, &intent))
                 .await?;
-            if self.interlock.pending() || !self.current() {
+            if self.interlock.pending()
+                || !self.current()
+                || self
+                    .selected
+                    .as_ref()
+                    .is_some_and(|expected| expected != &before.selected.exit)
+            {
                 return Err(UNAVAILABLE);
             }
             let ticket = self
