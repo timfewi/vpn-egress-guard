@@ -16,7 +16,7 @@ const DENY: &str = "peer authentication failed";
 
 /// A Tokio readiness bit can be stale after read_exact. Peek to re-arm it
 /// without consuming the next header, or treating an idle peer as a fault.
-pub async fn available(socket: &UnixStream) -> std::io::Result<()> {
+pub(crate) async fn available(socket: &UnixStream) -> std::io::Result<()> {
     use nix::sys::socket::{MsgFlags, recv};
     use std::os::fd::AsRawFd;
     socket
@@ -47,7 +47,7 @@ pub async fn receive<T: DeserializeOwned + Serialize>(
     // entire shape. Serde also accepts positional arrays for nested structs
     // and object-shaped unit tags. Neither representation belongs to v1.
     // Key order, whitespace and equivalent string escaping are immaterial.
-    let message: T = crate::object(&bytes)?;
+    let message: T = crate::protocol::object(&bytes)?;
     let received: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| FAILED)?;
     let expected = serde_json::to_value(&message).map_err(|_| FAILED)?;
     (received == expected).then_some(message).ok_or(FAILED)
@@ -70,7 +70,7 @@ pub async fn send<T: Serialize>(
 
 /// No client PID is looked up by name, and a reused numeric PID cannot
 /// inherit an existing authorization. No fallback on unsupported kernels.
-pub struct Peer {
+pub(crate) struct Peer {
     uid: u32,
     process: OwnedFd,
 }

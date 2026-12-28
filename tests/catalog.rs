@@ -1,8 +1,8 @@
 use serde_json::{Value, json};
 use std::sync::Mutex;
 use vpn_egress_guard::{
-    catalog::{Action, Catalog, Local, apply, current},
-    profile::Intent,
+    domain::profile::Intent,
+    provider::catalog::{Action, Catalog, Local, apply, current},
 };
 
 struct Fake {
@@ -72,7 +72,7 @@ impl Local for Fake {
 async fn lost_authority_after_discovery_prevents_mutation() {
     let api = fake(report(), false);
     assert!(
-        vpn_egress_guard::catalog::apply_if(&api, &pin(), None, || false)
+        vpn_egress_guard::provider::catalog::apply_if(&api, &pin(), None, || false)
             .await
             .is_err()
     );

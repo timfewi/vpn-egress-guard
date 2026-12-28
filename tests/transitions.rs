@@ -1,7 +1,7 @@
-use vpn_egress_guard::machine::{Decision, Machine, State};
+use vpn_egress_guard::domain::machine::{Decision, Machine, State};
 
 fn selecting() -> Machine<u8> {
-    let mut m = Machine::default();
+    let mut m = Machine::with_session(uuid::Uuid::from_u128(1));
     assert_eq!(m.state(0), State::Unknown);
     assert!(m.select().is_none());
     assert!(m.confirm_close(m.epoch(), true));
@@ -36,7 +36,7 @@ fn stale_observations_never_submit() {
         let barrier = match event {
             0 => m.lock(),
             1 => m.select().unwrap(),
-            _ => m.restart(), // resume also rekeys the session
+            _ => m.restart(uuid::Uuid::from_u128(2)), // resume also rekeys the session
         };
         assert!(m.confirm_close(barrier, true));
         let state = m.state(5);

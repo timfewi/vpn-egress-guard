@@ -1,16 +1,14 @@
 //! The writer owns one authenticated connection, one epoch and at most one
 //! pending attempt. Neither clients nor the server may cancel a started write.
 use crate::{
-    files::Stamp,
-    lease,
-    machine::{Epoch, Ticket},
-    routes::{Observed, Path},
+    domain::{
+        identity::{Observed, Stamp},
+        lease,
+        machine::Epoch,
+    },
+    protocol::worker::{FAILED, Proof, Receipt, Request},
 };
-use serde::{Deserialize, Serialize};
 use uuid::Uuid;
-
-pub const FAILED: &str = "enforcement uncertain";
-
 /// Shared admission predicate, after transport authentication. The live path
 /// additionally requires a prepared attempt and independent path observations.
 pub struct Scope<S, P> {
@@ -32,31 +30,6 @@ pub fn admitted<S: Eq, P: Eq>(
         && ttl > 0
         && ttl <= remaining
         && ttl <= lease::WINDOW
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Proof {
-    pub ticket: Ticket,
-    pub profile: Stamp,
-    pub path: Path,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields, tag = "action", rename_all = "snake_case")]
-pub enum Request {
-    Close { epoch: Epoch },
-    Prepare { proof: Proof },
-    Submit { proof: Proof, ttl_ms: u64 },
-    Inspect { epoch: Epoch },
-}
-#[derive(Serialize, Deserialize, PartialEq, Eq, Debug)]
-#[serde(deny_unknown_fields, tag = "receipt", rename_all = "snake_case")]
-pub enum Receipt {
-    Closed { epoch: Epoch },
-    Prepared { ticket: Ticket },
-    Installed { ticket: Ticket, until: u64 },
-    Status { epoch: Epoch, until: Option<u64> },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

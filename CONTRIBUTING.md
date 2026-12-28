@@ -7,6 +7,12 @@ Use generated identities, injected observations, temporary files, in-memory
 TLS and local Unix peers. Never reproduce a fault on an operator machine.
 Read [SECURITY.md](SECURITY.md) before reporting anything sensitive.
 
+Start a source change at the [authority map](docs/architecture.md#source-map),
+not a new top-level module. Run `python3 -IB ci/architecture.py --self-test`
+and `python3 -IB ci/architecture.py` inside the locked shell. Keep effect
+constructors private. Give synthetic suites typed data, never a production
+flag for bypassing peer checks or replacing a live writer.
+
 ## Tested development environment
 
 The x86_64 Linux path used flake-enabled Nix 2.35.6, Bazel 8.7.0,

@@ -1,6 +1,6 @@
 use vpn_egress_guard::{
-    control::{Operation, Role, authorize},
-    policy::{CONTROLLER, OBSERVER, OPERATOR, WORKER},
+    domain::policy::{CONTROLLER, OBSERVER, OPERATOR, WORKER},
+    protocol::control::{Operation, Role, authorize},
 };
 
 const BASE: &str = include_str!("../systemd/vpn-controller-base.service");

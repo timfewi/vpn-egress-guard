@@ -5,8 +5,8 @@ use std::{
 };
 use uuid::Uuid;
 use vpn_egress_guard::{
-    policy::*,
-    routes::{self, Query, Source},
+    domain::policy::*,
+    platform::routes::{self, Query, Source},
 };
 
 fn links() -> Links {

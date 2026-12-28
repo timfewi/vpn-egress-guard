@@ -1,13 +1,15 @@
 //! The only kernel adapter. A zero exit status alone is not an acknowledgement.
 use crate::{
-    policy::{Links, rules},
-    process::{self, Tool},
-    render,
-    worker::{Entry, FAILED},
+    domain::policy::{Links, rules},
+    enforcement::{render, worker::Entry},
+    platform::process,
+    protocol::worker::FAILED,
 };
 use serde_json::Value;
 use std::time::Duration;
+use tokio::process::Command;
 
+const NFT: &str = "/run/current-system/sw/bin/nft";
 const COMMAND: Duration = Duration::from_millis(650);
 const TABLE: &str = "vpn_guard";
 
@@ -126,25 +128,25 @@ pub fn parse(bytes: &[u8], links: Option<&Links>) -> Result<View, &'static str> 
     Ok(View { base, entry })
 }
 
-pub(crate) struct Filter {
-    pub(crate) links: Option<Links>,
+pub(super) struct Filter {
+    pub(super) links: Option<Links>,
     closed: Option<View>,
 }
 impl Filter {
-    pub(crate) fn new(links: Option<Links>) -> Self {
+    pub(super) fn new(links: Option<Links>) -> Self {
         Self {
             links,
             closed: None,
         }
     }
     async fn apply(&self, batch: String) -> Result<(), &'static str> {
-        process::invoke(Tool::Nft, &["-f", "-"], batch.as_bytes(), COMMAND)
+        process::invoke(Command::new(NFT), &["-f", "-"], batch.as_bytes(), COMMAND)
             .await
             .map(|_| ())
     }
     async fn read(&self) -> Result<View, &'static str> {
         let data = process::invoke(
-            Tool::Nft,
+            Command::new(NFT),
             &["-j", "-n", "list", "table", "inet", TABLE],
             &[],
             COMMAND,
@@ -152,7 +154,7 @@ impl Filter {
         .await?;
         parse(&data, self.links.as_ref())
     }
-    pub(crate) async fn reset(&mut self) -> Result<(), &'static str> {
+    pub(super) async fn reset(&mut self) -> Result<(), &'static str> {
         self.closed = None;
         self.apply(render::base(self.links.as_ref())?).await?;
         let view = self.read().await?;
@@ -162,14 +164,14 @@ impl Filter {
         self.closed = Some(view);
         Ok(())
     }
-    pub(crate) async fn inspect(&self) -> Result<Option<Entry>, &'static str> {
+    pub(super) async fn inspect(&self) -> Result<Option<Entry>, &'static str> {
         let view = self.read().await?;
         if !self.closed.as_ref().is_some_and(|v| v.same_base(&view)) {
             return Err(FAILED);
         }
         Ok(view.entry)
     }
-    pub(crate) async fn install(
+    pub(super) async fn install(
         &self,
         index: u32,
         ttl: u64,

@@ -1,5 +1,8 @@
 //! All destinations are fixed service names or scoped provider challenges.
-use crate::{address::unicast, tls};
+use crate::{
+    domain::{address::unicast, identity::label},
+    provider::tls,
+};
 use serde::Deserialize;
 use std::{
     future::Future,
@@ -43,7 +46,7 @@ pub trait Web: Sync {
     ) -> impl Future<Output = Result<Reply, &'static str>> + Send;
 }
 
-pub struct Https {
+pub(crate) struct Https {
     pub v4: Ipv4Addr,
     pub v6: Ipv6Addr,
 }
@@ -114,12 +117,6 @@ async fn read(web: &impl Web, family: Family, query: Query) -> Result<Vec<u8>, &
     Ok(reply.body)
 }
 
-pub fn label(s: &str) -> bool {
-    (1..=63).contains(&s.len())
-        && !s.starts_with('-')
-        && !s.ends_with('-')
-        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-}
 fn challenge_domain(s: &str) -> bool {
     s.len() <= 220
         && s.starts_with("dnsleak.")
@@ -147,10 +144,10 @@ struct Connection {
 async fn dns(web: &impl Web, family: Family, domain: &str) -> Result<String, &'static str> {
     let query = Query::Dns(format!("{}.{domain}", Uuid::new_v4().simple()));
     let bytes = read(web, family, query).await?;
-    let records: Vec<crate::strict::Object<Resolver>> =
+    let records: Vec<crate::protocol::strict::Object<Resolver>> =
         serde_json::from_slice(&bytes).map_err(|_| FAILED)?;
     if !(1..=16).contains(&records.len())
-        || records.iter().any(|crate::strict::Object(r)| {
+        || records.iter().any(|crate::protocol::strict::Object(r)| {
             !r.mullvad_dns || !unicast(r.ip) || !label(&r.mullvad_dns_hostname)
         })
     {
@@ -161,7 +158,7 @@ async fn dns(web: &impl Web, family: Family, domain: &str) -> Result<String, &'s
 
 async fn attribution(web: &impl Web) -> Result<String, &'static str> {
     let bytes = read(web, Family::V4, Query::Config).await?;
-    let config: Config = crate::object(&bytes)?;
+    let config: Config = crate::protocol::object(&bytes)?;
     let domain = config.dns_leak_domain.to_ascii_lowercase();
     if !challenge_domain(&domain) {
         return Err(FAILED);
@@ -183,7 +180,7 @@ async fn addresses(web: &impl Web, family: Family) -> Result<(String, Vec<IpAddr
         read(web, family, Query::Provider),
         read(web, family, Query::Independent)
     )?;
-    let primary: Connection = crate::object(&first)?;
+    let primary: Connection = crate::protocol::object(&first)?;
     let other: IpAddr = std::str::from_utf8(&second)
         .map_err(|_| FAILED)?
         .trim()

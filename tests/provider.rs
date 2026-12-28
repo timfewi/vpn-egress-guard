@@ -9,10 +9,10 @@ use std::{
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use vpn_egress_guard::{
-    catalog::{Action, Local},
-    local,
-    probe::{Family, Query, Reply, Web},
-    profile::Intent,
+    domain::profile::Intent,
+    provider::catalog::{Action, Local},
+    provider::local,
+    provider::probe::{Family, Query, Reply, Web},
     provider::{self, Routes},
 };
 

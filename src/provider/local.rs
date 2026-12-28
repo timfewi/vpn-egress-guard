@@ -1,5 +1,5 @@
 //! The daemon is the only service allowed to request LocalAPI mutations.
-use crate::catalog::{Action, Local};
+use crate::provider::catalog::{Action, Local};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::{Method, Request, body::Bytes, client::conn::http1};
 use hyper_util::rt::TokioIo;
@@ -14,7 +14,7 @@ const LIMIT: usize = 1 << 20;
 const FAILED: &str = "local service unavailable";
 const BUDGET: Duration = Duration::from_millis(750);
 
-pub struct SystemApi;
+pub(crate) struct SystemApi;
 impl Local for SystemApi {
     async fn exchange(&self, action: Action) -> Result<Vec<u8>, &'static str> {
         timeout(BUDGET, async {

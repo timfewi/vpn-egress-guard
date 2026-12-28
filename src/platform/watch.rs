@@ -20,7 +20,7 @@ const GROUPS: u32 = (libc::RTMGRP_LINK
     | libc::RTMGRP_IPV4_RULE) as u32
     | (1 << (libc::RTNLGRP_IPV6_RULE - 1));
 
-pub struct Monitor {
+pub(crate) struct Monitor {
     driver: JoinHandle<()>,
     receiver: watch::Receiver<Option<Uuid>>,
 }

@@ -1,5 +1,5 @@
 //! Pure decision core. Every privileged effect must be acknowledged separately.
-use crate::lease;
+use crate::domain::lease;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -46,24 +46,6 @@ pub struct Machine<S> {
     expires: Option<u64>,
 }
 
-impl<S: Eq> Default for Machine<S> {
-    fn default() -> Self {
-        Self {
-            epoch: Epoch {
-                session: Uuid::new_v4(),
-                generation: 0,
-            },
-            state: State::Unknown,
-            after_close: Some(State::Locked),
-            attempt: 0,
-            checking: None,
-            writing: None,
-            snapshot: None,
-            expires: None,
-        }
-    }
-}
-
 impl<S: Eq> Machine<S> {
     /// Begin from the unpredictable session supplied by the authenticated
     /// writer. Still requires explicit confirmation of the initial close.
@@ -73,7 +55,13 @@ impl<S: Eq> Machine<S> {
                 session,
                 generation: 0,
             },
-            ..Self::default()
+            state: State::Unknown,
+            after_close: Some(State::Locked),
+            attempt: 0,
+            checking: None,
+            writing: None,
+            snapshot: None,
+            expires: None,
         }
     }
     pub fn epoch(&self) -> Epoch {
@@ -97,14 +85,20 @@ impl<S: Eq> Machine<S> {
     }
 
     /// Includes resume. Old process session and all its messages are obsolete.
-    pub fn restart(&mut self) -> Epoch {
-        *self = Self::default();
+    pub fn restart(&mut self, session: Uuid) -> Epoch {
+        let session = if session == self.epoch.session {
+            Uuid::nil()
+        } else {
+            session
+        };
+        *self = Self::with_session(session);
         self.epoch
     }
 
     fn invalidate(&mut self, after: State) -> Epoch {
         let Some(generation) = self.epoch.generation.checked_add(1) else {
-            return self.restart();
+            // No generation wrap. A nil epoch cannot be acknowledged.
+            return self.restart(Uuid::nil());
         };
         self.epoch.generation = generation;
         self.state = State::Unknown;
@@ -129,7 +123,7 @@ impl<S: Eq> Machine<S> {
     }
 
     pub fn confirm_close(&mut self, epoch: Epoch, acknowledged: bool) -> bool {
-        if epoch != self.epoch {
+        if epoch.session.is_nil() || epoch != self.epoch {
             return false;
         }
         let Some(next) = self.after_close.take() else {

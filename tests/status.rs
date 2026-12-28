@@ -4,7 +4,13 @@ use std::{
     path::Path,
 };
 use uuid::Uuid;
-use vpn_egress_guard::{machine::State::*, profile::Intent, status::*};
+use vpn_egress_guard::{
+    client::status::read,
+    domain::machine::State::*,
+    domain::profile::Intent,
+    platform::status::{forget, publish, restore, save},
+    protocol::status::evaluate,
+};
 
 fn chmod(path: &Path, mode: u32) {
     fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();

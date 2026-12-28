@@ -63,6 +63,7 @@ rust_binary(
         ":vpn_egress_guard",
         "@crates//:serde",
         "@crates//:serde_json",
+        "@crates//:uuid",
     ],
 )
 

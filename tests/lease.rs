@@ -1,7 +1,7 @@
 use std::{fs, process::Command};
 use vpn_egress_guard::{
-    lease::{Evidence, acknowledged, allowance, remaining},
-    machine::{Decision, Machine, State},
+    domain::lease::{Evidence, acknowledged, allowance, remaining},
+    domain::machine::{Decision, Machine, State},
 };
 
 const EXAMPLE: &str = include_str!("../examples/evidence.json");
@@ -69,7 +69,7 @@ fn queue_write_and_uncertain_expiry_consume_the_original_budget() {
 #[test]
 fn stale_or_overlong_grant_never_announces_ready() {
     for (now, deadline) in [(11, None), (11, Some(10_011)), (100, Some(99))] {
-        let mut m = Machine::default();
+        let mut m = Machine::with_session(uuid::Uuid::from_u128(1));
         assert!(m.confirm_close(m.epoch(), true));
         let e = m.select().unwrap();
         assert!(m.confirm_close(e, true));

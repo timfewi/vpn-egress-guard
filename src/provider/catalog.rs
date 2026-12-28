@@ -1,8 +1,10 @@
 //! LocalAPI wire validation and process-local operator selections.
-use crate::profile::{Intent, valid_id};
-use crate::strict::Object;
+use crate::{
+    domain::profile::{Intent, valid_id},
+    protocol::{control::Listing, strict::Object},
+};
 use serde::de::{DeserializeOwned, Error, MapAccess, Visitor};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Deserializer};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -266,13 +268,6 @@ pub async fn apply_if(
     checked_prefs(api, Action::Patch(intent.clone()), intent).await?;
     checked_prefs(api, Action::Prefs, intent).await?;
     Ok(())
-}
-
-#[derive(Serialize, Deserialize, Clone, Eq, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct Listing {
-    pub handle: u32,
-    pub name: String,
 }
 
 #[derive(Default)]

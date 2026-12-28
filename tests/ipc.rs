@@ -9,9 +9,10 @@ use tokio::{
     time::timeout,
 };
 use vpn_egress_guard::{
-    control::{self, Backend, Code, Command, Health, Operation, Permit, Response, Role},
-    machine::State,
-    wire,
+    domain::machine::State,
+    platform::control::{self, Backend, Permit},
+    platform::wire,
+    protocol::control::{Code, Command, Health, Operation, Response, Role},
 };
 
 struct Recorder {

@@ -1,16 +1,18 @@
 //! Observation only. Neither record can restore evidence or grant authority.
 //! Callers supply fixed paths under trusted ancestors and serialize writers.
 use crate::{
-    files,
-    machine::State,
-    profile::{Intent, valid_id},
+    domain::{
+        machine::State,
+        profile::{Intent, valid_id},
+    },
+    platform::files,
+    protocol::status::{Export, TTL, evaluate, tag},
 };
 use rustix::fs::{AtFlags, Mode, OFlags, open, openat, renameat, unlinkat};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     ffi::OsStr,
     fs::{File, Permissions},
-    hash::{DefaultHasher, Hash, Hasher},
     io::{Read, Write},
     os::unix::fs::{MetadataExt, PermissionsExt},
     path::Path,
@@ -18,7 +20,6 @@ use std::{
 use uuid::Uuid;
 
 const LIMIT: u64 = 512;
-const TTL: u64 = 1500;
 const ERROR: &str = "storage unavailable";
 type Result<T, E = &'static str> = std::result::Result<T, E>;
 
@@ -28,34 +29,6 @@ pub fn boot() -> Result<Uuid> {
     let text = std::str::from_utf8(&bytes).map_err(|_| "boot unavailable")?;
     let id = Uuid::parse_str(text.trim_end()).map_err(|_| "boot unavailable")?;
     (!id.is_nil()).then_some(id).ok_or("boot unavailable")
-}
-
-// A purpose-local freshness hint, not authentication or a stable identifier.
-fn tag(id: Uuid) -> u64 {
-    let mut hash = DefaultHasher::new();
-    ("vpn-guard/research-status/v1", id).hash(&mut hash);
-    hash.finish()
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Export {
-    version: u8,
-    boot_tag: u64,
-    issued_ms: u64,
-    expires_ms: u64,
-    state: State,
-}
-
-pub fn evaluate(state: State, same_boot: bool, remaining_ms: u64) -> State {
-    if same_boot
-        && (1..=TTL).contains(&remaining_ms)
-        && matches!(state, State::Ready | State::Locked)
-    {
-        state
-    } else {
-        State::Unknown
-    }
 }
 
 pub fn publish(
@@ -86,23 +59,9 @@ pub fn publish(
     )
 }
 
-pub fn read(path: &Path, boot: Uuid, now: u64, owner: u32) -> State {
-    let Some(record) = load::<Export>(path, PUBLIC, owner) else {
-        return State::Unknown;
-    };
-    if record.version != 1
-        || record.issued_ms > now
-        || record.expires_ms.saturating_sub(record.issued_ms) > TTL
-    {
-        return State::Unknown;
-    }
-    evaluate(
-        record.state,
-        !boot.is_nil() && record.boot_tag == tag(boot),
-        record.expires_ms.saturating_sub(now),
-    )
+pub(crate) fn export(path: &Path, owner: u32) -> Option<Export> {
+    load(path, PUBLIC, owner)
 }
-
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Saved {

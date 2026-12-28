@@ -3,7 +3,7 @@ use rustls::{
     ServerConnection, pki_types::PrivatePkcs8KeyDer,
 };
 use std::sync::Arc;
-use vpn_egress_guard::tls;
+use vpn_egress_guard::provider::tls;
 
 const HOST: &str = "probe.test";
 

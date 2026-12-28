@@ -1,5 +1,5 @@
 //! Finite exception inventory. Packets that match no complete row are denied.
-use crate::address::{contains, unicast};
+use crate::domain::address::{contains, unicast};
 use serde::Deserialize;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 

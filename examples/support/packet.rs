@@ -1,6 +1,6 @@
 use serde::Deserialize;
 use std::net::IpAddr;
-use vpn_egress_guard::policy::{Link, Links, Packet, Principal, Transport, rules};
+use vpn_egress_guard::domain::policy::{Link, Links, Packet, Principal, Transport, rules};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]

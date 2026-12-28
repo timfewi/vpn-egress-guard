@@ -1,6 +1,6 @@
 //! Bounded regular files. Only the caller knows the trust anchor and owner.
+use crate::domain::identity::Stamp;
 use rustix::fs::{Mode, OFlags, openat};
-use serde::{Deserialize, Serialize};
 use std::{fs::File, io::Read, os::unix::fs::MetadataExt, path::Path};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -20,16 +20,6 @@ impl FileError {
             Self::Replaced => "file changed",
         }
     }
-}
-
-#[derive(Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Stamp {
-    device: u64,
-    inode: u64,
-    length: u64,
-    change: (i64, i64),
-    modified: (i64, i64),
 }
 
 fn stamp(file: &File, owner: u32, directory: bool) -> Result<Stamp, FileError> {

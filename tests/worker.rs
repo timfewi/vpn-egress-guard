@@ -5,12 +5,14 @@ use std::{
 };
 use uuid::Uuid;
 use vpn_egress_guard::{
-    files::{CheckedFile, Stamp},
-    machine::{Epoch, Ticket},
-    nft,
-    policy::DNS4,
-    routes::{Observed, Path},
-    worker::*,
+    domain::identity::Stamp,
+    domain::identity::{Observed, Path},
+    domain::machine::{Epoch, Ticket},
+    domain::policy::DNS4,
+    enforcement::nft,
+    enforcement::worker::{Backend, Change, Entry, Writer},
+    platform::files::CheckedFile,
+    protocol::worker::{FAILED, Proof, Receipt, Request},
 };
 
 fn stamp() -> Stamp {

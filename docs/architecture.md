@@ -21,6 +21,81 @@ the worker and controller. It must fence the runtime writer before final guard
 closure. The tunnel service, not the controller, applies tunnel route and DNS
 changes. No unrestricted host shell or firewall language crosses IPC.
 
+## Source map
+
+The package root now declares seven groups and the shared version/exit helper.
+The bin roots choose a role. Paths below are relative to `src/`. Left-hand
+names identify the former sibling modules.
+
+| Former module(s) | Current owner | Permitted internal dependencies |
+| --- | --- | --- |
+| `address`, `lease`, `machine`, `policy`, profile parser, stamp and path values | [domain](../src/domain/mod.rs) | none. Session IDs, observations and time arrive as data. |
+| `control` schemas, `strict`, listing, status record and private worker messages | [protocol](../src/protocol/mod.rs) | domain. No peers, files or live effects. |
+| `files`, profile loader, `process`, `routes`, `watch`, `wire`, clock, socket authentication, status storage | [platform](../src/platform/mod.rs) | domain and protocol. Two separate sockets, checked descriptors and bounded process I/O. |
+| `catalog`, `local`, `probe`, `tls`, `provider` | [provider](../src/provider/mod.rs) | lower three. Owns provider I/O and paired observations, never a firewall handle. |
+| `worker`, `nft`, `render`, privileged half of `writer_service` | [enforcement](../src/enforcement/mod.rs) | lower three. Only its private service can connect the generic writer to Linux. |
+| `daemon`, controller half of `writer_service` | [controller](../src/controller/mod.rs) | lower three and provider. `commands` accepts calls, `verification` owns probes, `worker_client` speaks typed private messages. |
+| `cli`, offline helpers and status reader | [client](../src/client/mod.rs) | lower three. No private socket, privileged adapter or provider. |
+
+The public test surface includes data, pure renderers and traits for synthetic
+peers, paths and in-memory transactions. Only `service::{guard,worker}` can
+take the root-owned writer lock, construct the private `Filter`, and call
+`nft` via the bounded child adapter. `platform::routes` constructs only `ip`
+lookups. `provider::local::SystemApi` and `probe::Https` are crate-private.
+The controller can request a preference patch after closure but cannot submit
+filter text. `Stamp`, `Path`, `Epoch` and `Ticket` identify observations, not
+authority. Only a live authenticated session can turn their comparison into
+an effect. Rust visibility and the CI dependency check guard against accidental
+coupling, not a hostile change to this crate or to its dependencies.
+
+`ci/architecture.py` uses the pinned compiler's token trees, not a line grep.
+It expands grouped `use` paths before renaming, checks re-exports, direct
+paths and `super` depth in nested modules, and rejects root aliases, source
+inclusion and wildcard re-exports. It also checks common OS imports in the
+pure layers and restricts child-process construction to the three adapter
+files. Run its `--self-test` for accepted and forbidden cases. This is a
+conservative source check, not Rust name resolution: it can flag local names
+that shadow layer names, does not expand macros, and cannot see behavior
+behind traits, new dependencies or generated code. Review those, the bin
+composition and changes to the checker itself separately.
+
+```mermaid
+sequenceDiagram
+    participant O as Operator 39804
+    participant C as Controller 39801
+    participant P as LocalAPI and probes
+    participant W as Worker 39802
+    participant K as Kernel
+    O->>C: v1 select (UID and live pidfd)
+    C->>W: invalidate generation, close
+    W->>K: exclusive reset and readback
+    alt closure confirmed
+        W-->>C: Closed(session, generation)
+        C->>P: change preference, sample from t0
+        C->>W: Prepare(ticket, profile, path)
+        W-->>C: independently sampled, prepared
+        C->>P: concurrent v4, v6 and DNS observations
+        alt lock during verification
+            O->>C: lock
+            C->>C: discard probe, invalidate export and intent
+            C->>W: close newer generation
+            W->>K: serialize reset after any outstanding write
+            W-->>C: matching Closed or unknown
+        else matching fresh evidence
+            C->>W: Submit(ticket, remaining budget)
+            W->>K: install, read back before t0 + 10000 ms
+            W-->>C: exact receipt with conservative expiry
+        end
+    else failed close or lost receipt
+        C->>C: unknown, no preference write or grant
+        W->>K: reconcile under same fence
+    end
+    Note over C,K: Restart or peer loss invalidates old authority
+    C->>W: new authenticated connection
+    W->>K: reset, compare, issue new session only if closed
+    W-->>C: generation zero, no restored grant
+```
+
 ## Decision path
 
 1. Establish closure, start a new unpredictable session, and read the single

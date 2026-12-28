@@ -8,15 +8,15 @@ use std::{
     io::{self, Read},
     process::ExitCode,
 };
-use vpn_egress_guard::lease;
-use vpn_egress_guard::machine::{Decision, Epoch, Machine, State, Ticket};
+use vpn_egress_guard::domain::lease;
+use vpn_egress_guard::domain::machine::{Decision, Epoch, Machine, State, Ticket};
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Input {
     Authorize {
-        role: vpn_egress_guard::control::Role,
-        operation: vpn_egress_guard::control::Operation,
+        role: vpn_egress_guard::protocol::control::Role,
+        operation: vpn_egress_guard::protocol::control::Operation,
     },
     Status {
         same_boot: bool,
@@ -82,7 +82,7 @@ fn trace(events: Vec<Event>) -> Result<Vec<State>, ()> {
     if events.len() > 1024 {
         return Err(());
     }
-    let mut machine = Machine::default();
+    let mut machine = Machine::with_session(uuid::Uuid::from_u128(1));
     let mut recorder = Recorder::default();
     let initial = machine.epoch();
     recorder.close(&mut machine, initial, true);
@@ -142,7 +142,9 @@ fn trace(events: Vec<Event>) -> Result<Vec<State>, ()> {
             }
             Event::Lock | Event::Restart | Event::Resume | Event::Expire => {
                 let close = match event {
-                    Event::Restart | Event::Resume => machine.restart(),
+                    Event::Restart | Event::Resume => {
+                        machine.restart(uuid::Uuid::from_u128(u128::from(now) + 2))
+                    }
                     Event::Expire => {
                         now = machine.deadline().unwrap_or(now);
                         machine.expire(now).unwrap_or_else(|| machine.lock())
@@ -161,13 +163,15 @@ fn trace(events: Vec<Event>) -> Result<Vec<State>, ()> {
 fn run(input: Input) -> Result<Value, ()> {
     Ok(match input {
         Input::Authorize { role, operation } => {
-            json!(vpn_egress_guard::control::authorize(role, operation))
+            json!(vpn_egress_guard::protocol::control::authorize(
+                role, operation
+            ))
         }
         Input::Status {
             same_boot,
             remaining_ms,
         } => {
-            json!({"state":vpn_egress_guard::status::evaluate(State::Ready,same_boot,remaining_ms)})
+            json!({"state":vpn_egress_guard::protocol::status::evaluate(State::Ready,same_boot,remaining_ms)})
         }
         Input::Worker {
             caller,
@@ -180,7 +184,7 @@ fn run(input: Input) -> Result<Value, ()> {
             remaining_ms,
             ttl_ms,
         } => {
-            use vpn_egress_guard::worker::{Scope, admitted};
+            use vpn_egress_guard::enforcement::worker::{Scope, admitted};
             json!(admitted(
                 caller == "controller",
                 Scope {

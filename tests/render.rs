@@ -1,5 +1,5 @@
-use vpn_egress_guard::policy::Links;
-use vpn_egress_guard::render::{base, grant};
+use vpn_egress_guard::domain::policy::Links;
+use vpn_egress_guard::enforcement::render::{base, grant};
 
 fn wiring() -> Links {
     Links {

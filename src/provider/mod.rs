@@ -1,10 +1,18 @@
 //! Boundary between authenticated observations and the pure evidence rule.
+pub mod catalog;
+pub mod local;
+pub mod probe;
+pub mod tls;
 use crate::{
-    catalog::{self, Local, Selected},
-    lease::Evidence,
-    probe::{self, Web},
-    profile::Intent,
+    domain::{
+        identity::{Observed, label},
+        lease::Evidence,
+        profile::Intent,
+    },
+    platform::{routes, watch::Monitor},
 };
+use catalog::{Local, Selected};
+use probe::Web;
 use serde::Deserialize;
 use std::{future::Future, net::IpAddr};
 
@@ -55,10 +63,10 @@ impl Facts {
         Evidence {
             ipv4: agrees(&self.ipv4, true),
             ipv6: agrees(&self.ipv6, false),
-            dns: self.dns_attributed && probe::label(&self.resolver) && !self.fallback,
+            dns: self.dns_attributed && label(&self.resolver) && !self.fallback,
             reachable: self.reachable,
             identity: self.eligible
-                && probe::label(&self.selected)
+                && label(&self.selected)
                 && self.selected == self.before
                 && self.before == self.after
                 && self.relay.eq_ignore_ascii_case(&self.selected),
@@ -94,4 +102,10 @@ pub async fn inspect<R: Routes>(
         fallback: false,
     };
     Ok((after, facts))
+}
+impl Routes for Monitor {
+    type Path = Observed;
+    async fn sample(&self) -> Result<Observed, &'static str> {
+        routes::sample(self).await
+    }
 }

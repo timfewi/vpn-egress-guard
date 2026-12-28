@@ -6,26 +6,17 @@ use tokio::{
     time::timeout,
 };
 
-pub(crate) enum Tool {
-    Ip,
-    Nft,
-}
-
 /// Writers must await the result under the same exclusive owner, including
 /// timeout cleanup. Only read-only invocations may be cancelled externally.
 pub(crate) async fn invoke(
-    tool: Tool,
+    mut command: Command,
     args: &[&str],
     input: &[u8],
     budget: Duration,
 ) -> Result<Vec<u8>, &'static str> {
     const LIMIT: u64 = 512 * 1024;
     const FAILED: &str = "system transaction failed";
-    let program = match tool {
-        Tool::Ip => "/run/current-system/sw/bin/ip",
-        Tool::Nft => "/run/current-system/sw/bin/nft",
-    };
-    let mut child = Command::new(program)
+    let mut child = command
         .args(args)
         .env_clear()
         .current_dir("/")

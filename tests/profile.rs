@@ -4,8 +4,8 @@ use std::{
     process::Command,
 };
 use vpn_egress_guard::{
-    files::{CheckedFile, FileError},
-    profile::{Intent, LIMIT, Profile},
+    domain::profile::{Intent, LIMIT, Profile},
+    platform::files::{CheckedFile, FileError},
 };
 
 const EXAMPLE: &str = include_str!("../examples/profile.example.toml");

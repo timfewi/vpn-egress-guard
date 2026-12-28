@@ -29,7 +29,9 @@ Bazel, Bazel, Cargo. Disk and memory use binary MiB.
   `bazel --batch --output_base="$tree" build --lockfile_mode=error -c opt --jobs=5 --nofetch //:vpnctl //:vpn-controllerd //:vpn-controller-guard`.
   Include startup and exit, including a new JVM for each Bazel invocation.
   Replace `"invalid arguments"` in `src/lib.rs` with `"invalid program arguments"`
-  in the temporary copy only. Repeat the same command with its existing tree.
+  in the temporary copy only. This entry helper remains shared by the three
+  thin `src/bin/` roots. Include all seven `src/` subtrees in both builds.
+  Repeat the same command with its existing tree.
   This measures an incremental **rebuild**, not a compiler incremental mode.
 * Use a monotonic timer. Sample the command and its descendants via Linux
   `statm` and task child lists approximately every 250 ms. Summed RSS can

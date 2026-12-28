@@ -1,22 +1,10 @@
 //! All instants are elapsed milliseconds in one boot, not civil time.
-use crate::files;
-use rustix::time::{ClockId, clock_gettime};
 use serde::Deserialize;
-use std::path::Path;
 
 pub const WINDOW: u64 = 10_000;
 pub const WRITE_BUDGET: u64 = 2_000;
 pub const INTERVAL: u64 = 3_000;
-const LIMIT: u64 = 4096;
-
-pub fn boottime() -> u64 {
-    let t = clock_gettime(ClockId::Boottime);
-    // Floor the oldest observation. Keep a separate margin for timer units
-    // and sub-millisecond skew in the kernel adapter.
-    (t.tv_sec as u64)
-        .saturating_mul(1000)
-        .saturating_add(t.tv_nsec as u64 / 1_000_000)
-}
+pub(crate) const LIMIT: u64 = 4096;
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -54,11 +42,6 @@ impl Evidence {
             && self.generation == self.observed_generation
             && self.age_ms < WINDOW
     }
-}
-
-pub fn explain(path: &Path) -> Result<bool, &'static str> {
-    let bytes = files::offline(path, LIMIT).map_err(files::FileError::message)?;
-    Ok(Evidence::parse(&bytes)?.agrees())
 }
 
 pub fn allowance(duration_ms: u64, queue_ms: u64, budget_ms: u64) -> u64 {

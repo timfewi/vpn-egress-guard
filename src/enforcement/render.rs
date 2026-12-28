@@ -1,6 +1,6 @@
 //! Inert single-batch descriptions. Rendering does not authorize or apply changes.
-use crate::address::{ALLOW6, DENY4, DENY6};
-use crate::policy::{
+use crate::domain::address::{ALLOW6, DENY4, DENY6};
+use crate::domain::policy::{
     CONTROLLER, Flow, Link, Links, Principal, Rule, TUNNEL, Target, UPLINK, rules,
 };
 use std::fmt::Write;

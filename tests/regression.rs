@@ -1,7 +1,7 @@
 use std::{fs, process::Command};
 use vpn_egress_guard::{
-    lease::{Evidence, acknowledged, remaining},
-    machine::{Decision, Machine, State},
+    domain::lease::{Evidence, acknowledged, remaining},
+    domain::machine::{Decision, Machine, State},
 };
 
 #[test]
@@ -39,7 +39,7 @@ fn tied_timestamps_never_make_replies_interchangeable() {
                 continue;
             }
             for first_ack in 0..3 {
-                let mut m = Machine::default();
+                let mut m = Machine::with_session(uuid::Uuid::from_u128(1));
                 assert!(m.confirm_close(m.epoch(), true));
                 let mut issue = || {
                     let barrier = m.select().unwrap();

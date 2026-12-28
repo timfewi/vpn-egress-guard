@@ -1,20 +1,28 @@
-//! Privileged entry points and the controller side of the private channel.
+//! Boot and runtime ownership. Both must hold the same exclusive fence.
 use crate::{
-    files, lease,
-    machine::{Epoch, Ticket},
-    nft::Filter,
-    policy::{CONTROLLER, Links, WORKER},
-    profile::RuntimeProfile,
-    routes::{self, Observed},
-    watch::Monitor,
-    wire::{self, Peer},
-    worker::{Backend, Change, Entry, FAILED, Proof, Receipt, Request, Writer},
+    domain::{
+        identity::{Observed, Stamp},
+        policy::{CONTROLLER, Links, WORKER},
+    },
+    enforcement::{
+        nft::Filter,
+        worker::{Backend, Change, Entry, Writer},
+    },
+    platform::{
+        clock::boottime,
+        files,
+        private_channel::{read, send},
+        profile::RuntimeProfile,
+        routes,
+        watch::Monitor,
+        wire::{self, Peer},
+    },
+    protocol::worker::{FAILED, Receipt, Request, SOCKET},
 };
 use rustix::{
     fs::{FlockOperation, Mode, OFlags, flock},
     process::geteuid,
 };
-use serde::{Deserialize, Serialize};
 use std::{fs::File, os::unix::fs::MetadataExt, time::Duration};
 use tokio::{
     net::{UnixListener, UnixStream},
@@ -23,40 +31,8 @@ use tokio::{
 };
 use uuid::Uuid;
 
-const SOCKET: &str = "/run/vpn-guard-worker/control.sock";
 const LOCK: &str = "/run/vpn-guard.writer";
 const ALARM: &str = "worker fault: closure required";
-const EXCHANGE: Duration = Duration::from_millis(2800);
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Envelope<T> {
-    version: u8,
-    message: T,
-}
-async fn send<T: Serialize>(s: &mut UnixStream, message: T) -> Result<(), &'static str> {
-    timeout(
-        Duration::from_millis(300),
-        wire::send(
-            s,
-            &Envelope {
-                version: 1,
-                message,
-            },
-        ),
-    )
-    .await
-    .map_err(|_| FAILED)?
-}
-async fn read<T: serde::de::DeserializeOwned + Serialize>(
-    s: &mut UnixStream,
-) -> Result<T, &'static str> {
-    let envelope: Envelope<T> = wire::receive(s).await?;
-    if envelope.version != 1 {
-        return Err(FAILED);
-    }
-    Ok(envelope.message)
-}
 fn exclusive(create: bool) -> Result<File, &'static str> {
     let mut flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK;
     if create {
@@ -82,7 +58,7 @@ fn links(early: bool) -> Result<Links, &'static str> {
         "/run/credentials/vpn-controller-worker.service/links"
     };
     let bytes = files::offline(fixed.as_ref(), 8192).map_err(|_| FAILED)?;
-    let links: Links = crate::object(&bytes)?;
+    let links: Links = crate::protocol::object(&bytes)?;
     links.valid().then_some(links).ok_or(FAILED)
 }
 fn run(future: impl Future<Output = Result<(), &'static str>>) -> Result<(), &'static str> {
@@ -122,9 +98,9 @@ impl Backend for Linux<'_> {
         self.peer.uid() == Ok(CONTROLLER)
     }
     fn now(&self) -> u64 {
-        lease::boottime()
+        boottime()
     }
-    fn profile(&self) -> Result<files::Stamp, &'static str> {
+    fn profile(&self) -> Result<Stamp, &'static str> {
         Ok(RuntimeProfile::load()?.stamp())
     }
     fn events(&self) -> Result<Uuid, &'static str> {
@@ -248,91 +224,4 @@ pub fn worker() -> Result<(), &'static str> {
         }
         result
     })
-}
-
-/// Only controller orchestration can create the real client. A failed or
-/// ambiguous exchange retires the stream rather than reusing its framing.
-pub struct Client {
-    socket: UnixStream,
-    peer: Peer,
-    valid: bool,
-}
-impl Client {
-    pub async fn connect() -> Result<(Self, Epoch), &'static str> {
-        if geteuid().as_raw() != CONTROLLER {
-            return Err(FAILED);
-        }
-        timeout(EXCHANGE, async {
-            let mut socket = UnixStream::connect(SOCKET).await.map_err(|_| FAILED)?;
-            let peer = Peer::authenticate(&socket)?;
-            if peer.uid() != Ok(WORKER) {
-                return Err(FAILED);
-            }
-            let Receipt::Closed { epoch } = read(&mut socket).await? else {
-                return Err(FAILED);
-            };
-            if epoch.generation != 0 || epoch.session.is_nil() {
-                return Err(FAILED);
-            }
-            Ok((
-                Self {
-                    socket,
-                    peer,
-                    valid: true,
-                },
-                epoch,
-            ))
-        })
-        .await
-        .map_err(|_| FAILED)?
-    }
-    pub async fn lost(&self) {
-        let _ = wire::available(&self.socket).await;
-    }
-    async fn exchange(&mut self, request: Request) -> Result<Receipt, &'static str> {
-        if !self.valid || self.peer.uid() != Ok(WORKER) {
-            return Err(FAILED);
-        }
-        self.valid = false;
-        let result = timeout(EXCHANGE, async {
-            send(&mut self.socket, request).await?;
-            read(&mut self.socket).await
-        })
-        .await
-        .map_err(|_| FAILED)??;
-        self.valid = self.peer.uid() == Ok(WORKER);
-        self.valid.then_some(result).ok_or(FAILED)
-    }
-    pub async fn close(&mut self, epoch: Epoch) -> Result<(), &'static str> {
-        (self.exchange(Request::Close { epoch }).await? == Receipt::Closed { epoch })
-            .then_some(())
-            .ok_or(FAILED)
-    }
-    pub async fn inspect(&mut self, epoch: Epoch, until: Option<u64>) -> Result<(), &'static str> {
-        (self.exchange(Request::Inspect { epoch }).await? == Receipt::Status { epoch, until })
-            .then_some(())
-            .ok_or(FAILED)
-    }
-    pub async fn prepare(&mut self, proof: Proof) -> Result<(), &'static str> {
-        (self.exchange(Request::Prepare { proof }).await?
-            == Receipt::Prepared {
-                ticket: proof.ticket,
-            })
-        .then_some(())
-        .ok_or(FAILED)
-    }
-    pub async fn submit(&mut self, proof: Proof) -> Result<u64, &'static str> {
-        let Ticket { start_ms, .. } = proof.ticket;
-        // Reserve transit and independent resampling time beyond the write
-        // budget. The worker derives its own upper bound at submission.
-        let ttl_ms =
-            lease::remaining(start_ms, lease::boottime()).saturating_sub(500) / 1000 * 1000;
-        if ttl_ms == 0 {
-            return Err(FAILED);
-        }
-        match self.exchange(Request::Submit { proof, ttl_ms }).await? {
-            Receipt::Installed { ticket, until } if ticket == proof.ticket => Ok(until),
-            _ => Err(FAILED),
-        }
-    }
 }

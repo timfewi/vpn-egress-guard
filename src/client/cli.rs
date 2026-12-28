@@ -1,8 +1,11 @@
 use crate::{
-    control::{self, Command, Node, Response},
-    lease,
-    policy::CONTROLLER,
-    profile, status,
+    client::{offline, status},
+    domain::{machine::State, policy::CONTROLLER},
+    platform::{clock::boottime, control, status::boot},
+    protocol::{
+        control::{Command, Node, Response, SOCKET},
+        status::EXPORT,
+    },
 };
 use std::path::Path;
 
@@ -66,14 +69,14 @@ pub fn run(args: &[String]) -> Result<(), &'static str> {
             return Ok(());
         }
         ["profile", "validate", "--offline", path] => {
-            profile::validate(path.as_ref())?;
+            offline::validate(path.as_ref())?;
             println!("valid");
             return Ok(());
         }
         ["explain", "--offline", path] => {
             println!(
                 "{}",
-                if lease::explain(path.as_ref())? {
+                if offline::explain(path.as_ref())? {
                     "ready"
                 } else {
                     "locked"
@@ -82,13 +85,8 @@ pub fn run(args: &[String]) -> Result<(), &'static str> {
             return Ok(());
         }
         ["status", "--export"] => {
-            let state = status::boot().map_or(crate::machine::State::Unknown, |boot| {
-                status::read(
-                    Path::new(crate::daemon::EXPORT),
-                    boot,
-                    lease::boottime(),
-                    CONTROLLER,
-                )
+            let state = boot().map_or(State::Unknown, |boot| {
+                status::read(Path::new(EXPORT), boot, boottime(), CONTROLLER)
             });
             println!("{}", serde_json::json!({"state":state}));
             return Ok(());
@@ -108,7 +106,7 @@ pub fn run(args: &[String]) -> Result<(), &'static str> {
         }
     }
     let cmd = command(&positional)?;
-    let path = Path::new(socket.unwrap_or(control::SOCKET));
+    let path = Path::new(socket.unwrap_or(SOCKET));
     let response = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

@@ -1,5 +1,5 @@
 use nix::{libc, sys::socket::MsgFlags};
-use vpn_egress_guard::watch::validate_datagram;
+use vpn_egress_guard::platform::watch::validate_datagram;
 
 fn frame(kind: u16, len: usize) -> Vec<u8> {
     let mut bytes = vec![0; len];

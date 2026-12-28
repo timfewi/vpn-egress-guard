@@ -1,20 +1,15 @@
 //! Read-only path observations in the host network namespace. The notifier
 //! brackets every sample so a transient change and return still invalidates it.
 use crate::{
-    address::contains,
-    files,
-    policy::{CONTROLLER, DNS4, DNS6, TUNNEL},
-    process::{self, Tool},
-    provider::Routes,
-    watch::Monitor,
+    domain::{
+        address::contains,
+        identity::{Observed, Path},
+        policy::{CONTROLLER, DNS4, DNS6, TUNNEL},
+    },
+    platform::{files, process, watch::Monitor},
 };
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{
-    future::Future,
-    net::{IpAddr, Ipv4Addr, Ipv6Addr},
-    time::Duration,
-};
+use std::{future::Future, net::IpAddr, time::Duration};
 use uuid::Uuid;
 
 const BAD: &str = "unqualified network path";
@@ -32,20 +27,6 @@ pub enum Query {
 pub trait Source: Sync {
     fn stamp(&self) -> Result<Uuid, &'static str>;
     fn read(&self, query: Query) -> impl Future<Output = Result<Vec<u8>, &'static str>> + Send;
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Path {
-    pub index: u32,
-    pub v4: Ipv4Addr,
-    pub v6: Ipv6Addr,
-    pub resolver: IpAddr,
-}
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub struct Observed {
-    pub path: Path,
-    pub events: Uuid,
 }
 
 impl Source for Monitor {
@@ -78,7 +59,13 @@ impl Source for Monitor {
                     .map_err(|_| BAD);
             }
         };
-        process::invoke(Tool::Ip, args, &[], Duration::from_millis(450)).await
+        process::invoke(
+            tokio::process::Command::new("/run/current-system/sw/bin/ip"),
+            args,
+            &[],
+            Duration::from_millis(450),
+        )
+        .await
     }
 }
 
@@ -292,10 +279,4 @@ pub async fn sample(s: &impl Source) -> Result<Observed, &'static str> {
         },
         events,
     })
-}
-impl Routes for Monitor {
-    type Path = Observed;
-    async fn sample(&self) -> Result<Observed, &'static str> {
-        sample(self).await
-    }
 }

@@ -1,10 +1,6 @@
 //! Parsing is independent of permission to activate the profile.
-use crate::files::{self, Stamp};
 use serde::{Deserialize, Serialize};
-use std::path::Path;
-
 pub const LIMIT: u64 = 16 * 1024;
-const PATH: &[&str] = &["etc", "vpn-egress-guard", "profile.toml"];
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -66,31 +62,5 @@ impl Profile {
         self.enabled
             .then_some(&self.selection)
             .ok_or("profile disabled")
-    }
-}
-
-pub fn validate(path: &Path) -> Result<(), &'static str> {
-    let bytes = files::offline(path, LIMIT).map_err(files::FileError::message)?;
-    Profile::parse(&bytes).map(|_| ())
-}
-
-/// Never deserialized from a request, simulated principal or saved intent.
-#[derive(Clone, PartialEq, Eq)]
-pub struct RuntimeProfile {
-    intent: Intent,
-    stamp: Stamp,
-}
-
-impl RuntimeProfile {
-    pub fn load() -> Result<Self, &'static str> {
-        let (bytes, stamp) = files::system_file(PATH, LIMIT).map_err(files::FileError::message)?;
-        let intent = Profile::parse(&bytes)?.enabled_intent()?.clone();
-        Ok(Self { intent, stamp })
-    }
-    pub fn intent(&self) -> &Intent {
-        &self.intent
-    }
-    pub fn stamp(&self) -> Stamp {
-        self.stamp
     }
 }
