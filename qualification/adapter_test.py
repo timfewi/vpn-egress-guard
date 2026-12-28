@@ -136,7 +136,8 @@ def pair(phase='install', *, milliseconds=False):
     for source, target in [('100.72.4.5', '100.64.1.2'), ('fd7a:115c:a1e0::45', 'fd7a:115c:a1e0::2'),
                            ('1.1.1.1', '9.9.9.9'), ('2620:fe::9', '2606:4700:4700::1111'),
                            ('1.0.0.8', '8.8.4.4'), ('2606:4700::8', '2606:4700::4')]:
-        text = text.replace(f' daddr {source} ', f' daddr {target} ')
+        for field in ('daddr', 'saddr'):
+            text = text.replace(f' {field} {source} ', f' {field} {target} ')
 
     lease = None
     if phase != 'closed':
@@ -153,7 +154,7 @@ def pair(phase='install', *, milliseconds=False):
         if lease:
             timer = dict(val=value, timeout=7000 if milliseconds else 7,
                          expires=residual if milliseconds else 6)
-            rows[5]['set']['elem'] = [dict(elem=timer)]
+            named_set(rows, 'lease')['elem'] = [dict(elem=timer)]
         return json.dumps(dict(nftables=rows))
 
     delay = 100 if phase in ('audit', 'stale') else 0
@@ -162,7 +163,65 @@ def pair(phase='install', *, milliseconds=False):
                 end=[1100 + delay, 1000 + delay], lease=lease)
 
 
+def named_set(rows, name):
+    return next(row['set'] for row in rows if row.get('set', {}).get('name') == name)
+
+
+def element(address='fd00::1', port=1, identifier=0, expires=0):
+    return dict(elem=dict(val=dict(concat=[address, port, identifier]), expires=expires))
+
+
+def populate(record, side, entries, family=6):
+    image = json.loads(record[side])
+    named_set(image['nftables'], f'recovery{family}')['elem'] = entries
+    record[side] = json.dumps(image)
+
+
+def text_elements(record, body):
+    header = '    set recovery6 {'
+    prefix, block = record['listing'].split(header)
+    record['listing'] = prefix + header + block.replace(
+        'timeout 2s', 'timeout 2s\n        elements = { ' + body + ' }', 1)
+
+
 class PairTests(unittest.TestCase):
+    def test_independent_witnesses(self):
+        for separator in (', ', ',\n            '):
+            record = pair()
+            populate(record, 'before', [element('192.0.2.1', 65535, 2**32 - 1, 2)], 4)
+            populate(record, 'after', [element(identifier=i) for i in range(128)])
+            text_elements(record, separator.join(f'fd00::2 . 65535 . {i} expires {i % 3}s'
+                                                 for i in range(128)))
+            reading = adapter.check(record, POLICY)
+            adapter.check(pair('audit'), POLICY, reading)
+            record['after'] = record['after'].replace('"expires": 6', '"expires": 0')
+            self.reject(record)
+
+    def test_invalid_witnesses(self):
+        for entries in [None, [element('192.0.2.1')], [element('fe80::1%lo')],
+                        [element(port=0)], [element(port=65536)], [element(port=True)],
+                        [element(identifier=-1)], [element(identifier=2**32)],
+                        [element(expires=-1)], [element(expires=3)], [element(expires=False)],
+                        [element() | dict(flags=[])], [dict(elem=element()['elem'] | dict(timeout=2))],
+                        [dict(elem=dict(val=dict(concat=['::1', 22]), expires=1))],
+                        [element(), element('FD00:0::1', expires=1)],
+                        [element(identifier=i) for i in range(129)]]:
+            for side in ('before', 'after'):
+                record = pair('closed')
+                populate(record, side, entries)
+                self.reject(record)
+
+    def test_invalid_witness_text(self):
+        valid = 'fd00::1 . 1 . 0 expires 0s'
+        for body in ['192.0.2.1 . 1 . 0 expires 0s', '::1 . 0 . 1 expires 1s',
+                     '::1 . 65536 . 1 expires 1s', '::1 . 1 . 4294967296 expires 2s',
+                     valid + ',\n FD00:0::1 . 1 . 0 expires 2s', valid + ' flags timeout',
+                     valid[:-2] + '3s', valid[:-2] + '1ms', valid + ',',
+                     ', '.join(f'::1 . 1 . {i} expires 0s' for i in range(129))]:
+            record = pair('closed')
+            text_elements(record, body)
+            self.reject(record)
+
     def test_native_pairs(self):
         for phase in ('closed', 'install', 'audit', 'stale'):
             with self.subTest(phase=phase):
@@ -182,6 +241,16 @@ class PairTests(unittest.TestCase):
 
     def test_native_disagreement(self):
         for view, old, new in [
+            ('before', '"size": 128', '"size": 129'),
+            ('after', '"timeout", "dynamic"', '"timeout"'),
+            ('after', '"op": "add"', '"op": "update"'),
+            ('before', '"handle": 16,', '"handle": 916,'),
+            ('listing', 'hook input', 'hook output'),
+            ('listing', 'flags dynamic,timeout', 'flags timeout'),
+            ('listing', 'tcp flags == 0x12', 'tcp flags == 0x10'),
+            ('listing', 'add @recovery6', 'update @recovery6'),
+            ('listing', 'level 1 "vpnrecovery.slice" add', 'level 2 "vpnrecovery.slice" add'),
+            ('listing', 'tcp dport . ct id', 'ct id . tcp dport'),
             ('before', '"handle": 101', '"handle": 901'),
             ('after', '"key": "cgroupv2"', '"key": "mark"'),
             ('listing', 'jump transport', 'goto transport'),
@@ -270,7 +339,10 @@ class PairTests(unittest.TestCase):
         r = pair('closed')
         r['phase'] = 'boot'
         self.reject(r)
-        r['before'] = r['after'] = json.dumps(dict(nftables=POLICY[:4] + POLICY[5:6]))
+        rows = POLICY[:4] + [dict(set=named_set(POLICY, 'lease'))]
+        r['before'] = r['after'] = json.dumps(dict(nftables=rows))
+        r['listing'] = (r['listing'].split('    set recovery4 {')[0] +
+                        '    chain output {' + r['listing'].split('    chain output {')[1])
         lines = r['listing'].split('    chain transport {')[0].splitlines() + ['}']
         r['listing'] = '\n'.join(line for line in lines if ' comment ' not in line)
         self.assertIsNone(adapter.check(r, POLICY).timer)

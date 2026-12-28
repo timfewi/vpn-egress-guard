@@ -1,6 +1,7 @@
 //! Pure nft readback. Derive a second, structural representation from the
 //! typed policy. Neither the submitted text nor an earlier listing defines it.
 mod listing;
+mod recovery;
 use crate::{
     domain::{
         address::{ALLOW6, DENY4, DENY6},
@@ -167,11 +168,18 @@ fn graph(links: Option<&Links>, dialect: Dialect) -> Result<Vec<Value>> {
     }
     if grouped {
         rows.push(json!({"chain":{"family":"inet","table":TABLE,"name":"transport"}}));
+        rows.push(
+            json!({"chain":{"family":"inet","table":TABLE,"name":"recovery_observe",
+            "type":"filter","hook":"input","prio":10,"policy":"accept"}}),
+        );
     }
     rows.push(json!({"set":{"family":"inet","table":TABLE,"name":"lease","type":"iface_index","flags":["timeout"]}}));
     let Some(links) = links else { return Ok(rows) };
     if !links.valid() {
         return Err(FAILED);
+    }
+    if grouped {
+        rows.extend(links.handshakes().map(recovery::declaration));
     }
     let mut children = Vec::new();
     for (i, rule) in rules(links).into_iter().enumerate() {
@@ -197,7 +205,11 @@ fn graph(links: Option<&Links>, dialect: Dialect) -> Result<Vec<Value>> {
             ));
         }
     }
-    rows.extend(children);
+    if grouped {
+        rows.extend(links.handshakes().map(recovery::reply));
+        rows.extend(children);
+        rows.extend(links.handshakes().map(recovery::listener));
+    }
     Ok(rows)
 }
 
@@ -272,11 +284,22 @@ fn decode(
             .as_str()
             .filter(|s| s.len() <= 80)
             .ok_or(FAILED)?;
+        if dialect == Dialect::Native
+            && (release.is_empty() || release.chars().any(char::is_control))
+        {
+            return Err(FAILED);
+        }
         if rows[0]
             != json!({"metainfo":{"version":VERSION,"release_name":release,"json_schema_version":1}})
         {
             return Err(FAILED);
         }
+    }
+    let mut base = Vec::with_capacity(rows.len());
+    if header && dialect == Dialect::Native {
+        // Never learn policy from metadata, but the same pinned tool must
+        // produce both live samples. Legacy examples ignore the nickname.
+        base.push(rows[0].take());
     }
     let rows = &mut rows[usize::from(header)..];
     if dialect == Dialect::Structural && rows[1].get("set").is_some() {
@@ -286,7 +309,6 @@ fn decode(
     let mut handles = BTreeSet::new();
     let mut identified = header;
     let mut entry = None;
-    let mut base = Vec::with_capacity(rows.len());
     for (row, required) in rows.iter_mut().zip(expected) {
         let fields = row.as_object_mut().filter(|v| v.len() == 1).ok_or(FAILED)?;
         let (kind, record) = fields.iter_mut().next().ok_or(FAILED)?;
@@ -303,11 +325,20 @@ fn decode(
         if kind == "set"
             && let Some(elements) = obj.remove("elem")
         {
-            entry = match elements.as_array().ok_or(FAILED)?.as_slice() {
-                [] => None,
-                [one] => Some(element(one, dialect, index)?),
-                _ => return Err(FAILED),
-            };
+            // Only lease entries may influence the worker's application timer.
+            // Check every other set independently before omitting its contents.
+            let items = elements.as_array().ok_or(FAILED)?;
+            match required["set"]["name"].as_str() {
+                Some("lease") => {
+                    entry = match items.as_slice() {
+                        [] => None,
+                        [one] => Some(element(one, dialect, index)?),
+                        _ => return Err(FAILED),
+                    }
+                }
+                Some(name) => recovery::elements(name, items)?,
+                None => return Err(FAILED),
+            }
         }
         if required.get(kind) != Some(record) {
             return Err(FAILED);

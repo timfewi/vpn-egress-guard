@@ -1,7 +1,7 @@
 //! Inert single-batch descriptions. Rendering does not authorize or apply changes.
 use crate::domain::address::{ALLOW6, DENY4, DENY6};
 use crate::domain::policy::{
-    CONTROLLER, Flow, Link, Links, Principal, Rule, TUNNEL, Target, UPLINK, rules,
+    CONTROLLER, Flow, Handshake, Link, Links, Principal, Rule, TUNNEL, Target, UPLINK, rules,
 };
 use std::fmt::Write;
 
@@ -63,7 +63,29 @@ fn service(row: Rule) -> String {
     text
 }
 
-/// Replacing the table also removes every previous lease, even with valid wiring.
+fn handshakes(batch: &mut String, links: &Links) {
+    // Observe at input without issuing an inbound verdict. `add` does not
+    // refresh a live key. Only the exact inverse SYN-ACK gets this exception.
+    batch.push_str("add chain inet vpn_guard recovery_observe { type filter hook input priority 10; policy accept; }\n");
+    for pair in links.handshakes() {
+        let (family, ip, peer) = (pair.family(), pair.protocol(), pair.peer);
+        let key = format!("{ip} daddr . tcp sport . ct id");
+        writeln!(batch, "add set inet vpn_guard recovery{family} {{ typeof {key}; flags dynamic,timeout; timeout {}s; size {}; }}", Handshake::SECONDS, Handshake::CAPACITY).unwrap();
+        writeln!(
+            batch,
+            "add rule inet vpn_guard recovery_observe iifname \"{TUNNEL}\" {ip} saddr {peer} \
+            tcp dport 22 tcp flags == syn ct direction original ct state new \
+            socket cgroupv2 level 1 \"vpnrecovery.slice\" add @recovery{family} {{ {key} }} \
+            comment \"guard-syn{family}\""
+        )
+        .unwrap();
+        writeln!(batch, "add rule inet vpn_guard output oifname \"{TUNNEL}\" meta skuid 0 {ip} daddr {peer} \
+            tcp sport 22 tcp flags == syn,ack ct direction reply ct state established \
+            {ip} saddr . tcp dport . ct id @recovery{family} accept comment \"guard-synack{family}\"").unwrap();
+    }
+}
+
+/// Replacing the table removes both leases and listener observations.
 pub fn base(links: Option<&Links>) -> Result<String, &'static str> {
     let mut batch = CLOSED.to_owned();
     if let Some(links) = links {
@@ -96,6 +118,7 @@ pub fn base(links: Option<&Links>) -> Result<String, &'static str> {
             )
             .unwrap();
         }
+        handshakes(&mut batch, links);
     }
     Ok(batch)
 }

@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from dataclasses import dataclass
+from ipaddress import ip_address
 import json
 from pathlib import Path
 import re
@@ -53,6 +54,28 @@ def integer(value, low=0, high=2**63 - 1):
     return value
 
 
+def witness(family, address, port, identifier, expires):
+    require(type(address) is str and '%' not in address)
+    address = ip_address(address)
+    require(address.version == family)
+    integer(expires, 0, 2)
+    return address, integer(port, 1, 65535), integer(identifier, 0, 2**32 - 1)
+
+
+def witnesses(family, entries):
+    require(type(entries) is list and len(entries) <= 128)
+    seen = set()
+    for entry in entries:
+        fields(entry, 'elem')
+        item = entry['elem']
+        fields(item, 'val', 'expires')
+        fields(item['val'], 'concat')
+        key = item['val']['concat']
+        require(type(key) is list and len(key) == 3)
+        seen.add(witness(family, *key, item['expires']))
+    require(len(seen) == len(entries))
+
+
 def image(text, policy, boot):
     data = decode(text)
     fields(data, 'nftables')
@@ -60,7 +83,8 @@ def image(text, policy, boot):
     expected = deepcopy(policy)
     if boot:
         expected = [item for item in expected if 'rule' not in item
-                    and item.get('chain', {}).get('name') != 'transport']
+                    and item.get('chain', {}).get('name') not in ('transport', 'recovery_observe')
+                    and item.get('set', {}).get('name') not in ('recovery4', 'recovery6')]
     require(type(rows) is list and len(rows) == len(expected))
     release = rows[0]['metainfo']['release_name']
     require(type(release) is str and release.isprintable() and 0 < len(release) <= 80)
@@ -73,8 +97,13 @@ def image(text, policy, boot):
         handles.add((kind, handle))
         wanted[kind]['handle'] = handle
         if kind == 'set':
-            exact(wanted[kind].pop('elem'), [])
-            entries = actual[kind].pop('elem', [])
+            name = wanted[kind]['name']
+            elements = actual[kind].pop('elem', [])
+            if name == 'lease':
+                exact(wanted[kind].pop('elem'), [])
+                entries = elements
+            else:
+                witnesses({'recovery4': 4, 'recovery6': 6}[name], elements)
     exact(rows, expected)
     return rows, entries
 
@@ -88,25 +117,59 @@ def operand(value):
     return f"{p['addr']}/{p['len']}"
 
 
+def concat(value):
+    return ' . '.join('ct ' + part['ct']['key'] if 'ct' in part else
+                      '{protocol} {field}'.format(**part['payload']) for part in value['concat'])
+
+
 def expression(expr):
+    if 'set' in expr:
+        operation = expr['set']
+        return f"{operation['op']} {operation['set']} {{ {concat(operation['elem'])} }}"
     if 'accept' in expr:
         return 'accept'
     if 'jump' in expr:
         return 'jump ' + expr['jump']['target']
     test = expr['match']
     left, right = test['left'], test['right']
+    if 'concat' in left:
+        return concat(left) + ' ' + right
     if 'socket' in left:
         return 'socket cgroupv2 level 1 ' + json.dumps(right)
     if 'ct' in left:
         return 'ct state ' + hex(right) if left['ct']['key'] == 'state' else f'ct direction {right}'
     if 'meta' in left:
         key = left['meta']['key']
-        if key == 'oifname':
-            return 'oifname ' + json.dumps(right)
+        if key in ('iifname', 'oifname'):
+            return key + ' ' + json.dumps(right)
         name = key if key == 'oif' else 'meta ' + key
     else:
         name = '{protocol} {field}'.format(**left['payload'])
+        if name == 'tcp flags':
+            return name + ' == ' + hex(right)
     return name + (' != ' if test['op'] == '!=' else ' ') + operand(right)
+
+
+def witness_listing(lines, expected, family):
+    start = len(expected)
+    if not lines[start].startswith('elements = { '):
+        return
+    end = start
+    while lines[end].endswith(','):
+        end += 1
+    block = lines[start:end + 1]
+    require(block[-1].endswith(' }'))
+    body = ' '.join(block).removeprefix('elements = { ').removesuffix(' }')
+    entries = body.split(', ', 128)
+    require(len(entries) <= 128)
+    seen = set()
+    for entry in entries:
+        match = re.fullmatch(r'([a-fA-F0-9:.]+) \. ([1-9][0-9]{0,4}) \. '
+                             r'(0|[1-9][0-9]{0,9}) expires ([0-2])s', entry)
+        require(match)
+        seen.add(witness(family, match[1], int(match[2]), int(match[3]), int(match[4])))
+    require(len(seen) == len(entries))
+    expected.extend(block)
 
 
 def listing(text, rows, timer):
@@ -121,13 +184,22 @@ def listing(text, rows, timer):
         timer.corroborate(element)
         expected.append(element)
     expected.append('}')
+    for family in (4, 6):
+        name = f'recovery{family}'
+        if name in handles:
+            protocol = 'ip' if family == 4 else 'ip6'
+            expected.extend([f'set {name} {{ # handle {handles[name]}',
+                             f'typeof {protocol} daddr . tcp sport . ct id',
+                             'size 128', 'flags dynamic,timeout', 'timeout 2s'])
+            witness_listing(lines, expected, family)
+            expected.append('}')
     for item in rows:
         if 'chain' not in item:
             continue
         chain = item['chain']['name']
         expected.append(f'chain {chain} {{ # handle {handles[chain]}')
         if 'hook' in item['chain']:
-            expected.append(f'type filter hook {chain} priority 10; policy drop;')
+            expected.append('type filter hook {hook} priority {prio}; policy {policy};'.format(**item['chain']))
         for row in rows:
             if 'rule' in row and row['rule']['chain'] == chain:
                 rule = row['rule']

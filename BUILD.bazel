@@ -25,6 +25,7 @@ SUITES = [
     "profile",
     "provider",
     "readback",
+    "recovery_handshake",
     "regression",
     "render",
     "status",
@@ -94,6 +95,7 @@ NFT_EXAMPLES = [
         "readback": ["tests/fixtures/closed.json"],
         "native_lease": NFT_EXAMPLES,
         "native_policy": NFT_EXAMPLES,
+        "recovery_handshake": NFT_EXAMPLES,
         "transport_dispatch": NFT_EXAMPLES,
         "native_routes": [
             "examples/support/path.rs",

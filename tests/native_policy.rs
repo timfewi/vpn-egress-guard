@@ -45,28 +45,31 @@ fn a_structural_example_cannot_substitute_for_linux_evidence() {
 #[test]
 fn boot_requires_both_drop_chains_and_no_exceptions() {
     let (_, mut image) = fixture();
-    image["nftables"]
-        .as_array_mut()
-        .unwrap()
-        .retain(|row| row.get("rule").is_none() && row["chain"]["name"] != "transport");
-    let bare = format!(
-        "{}\n}}",
-        LISTING
-            .split("chain transport")
-            .next()
-            .unwrap()
-            .lines()
-            .filter(|line| !line.contains(" comment "))
-            .collect::<Vec<_>>()
-            .join("\n")
-    );
+    image["nftables"].as_array_mut().unwrap().retain(|row| {
+        row.get("metainfo").is_some()
+            || row.get("table").is_some()
+            || row["set"]["name"] == "lease"
+            || matches!(row["chain"]["name"].as_str(), Some("output" | "forward"))
+    });
+    let bare = "table inet vpn_guard { # handle 10
+        set lease { # handle 11
+            type iface_index
+            flags timeout
+        }
+        chain output { # handle 12
+            type filter hook output priority 10; policy drop;
+        }
+        chain forward { # handle 13
+            type filter hook forward priority 10; policy drop;
+        }
+    }";
     let bytes = serde_json::to_vec(&image).unwrap();
     let boot = |text: &str| observe(&bytes, text.as_bytes(), &bytes, None, true).is_ok();
-    assert!(boot(&bare));
+    assert!(boot(bare));
     assert!(!boot(LISTING));
     assert!(!boot(&bare.replace("drop", "accept")));
     assert!(!boot(&bare.replace("chain forward", "chain output")));
-    assert!(!matches(&image, &bare));
+    assert!(!matches(&image, bare));
 }
 
 #[test]

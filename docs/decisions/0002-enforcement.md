@@ -17,6 +17,14 @@ including bootstrap DNS. Check both the sole incoming edge and every leaf
 in both representations. Never buy availability by reducing identity checks
 or extending the deadline.
 
+**Listener identity.** A socket lookup on a fresh SYN-ACK is not reliable.
+Observe the listening slice on a new tunnel SYN and bind only its exact
+root SYN-ACK to a two-second inverse-tuple lookup. Keep all connected socket
+checks. A blanket reply or SSH source-port permission would trust unrelated
+processes. Verify static schemas and rules without demanding that transient
+keys stand still. [Residual risks](../threat-model.md#recovery) require a
+separate console and real dual-stack tests, not just a successful replay.
+
 **Why leases.** A permanent allow rule with a userspace watchdog could survive both processes. Instead, an atomic nftables update leases the tunnel index under rules that also constrain interface name and destinations. Count 10,000 ms from the oldest observation on `CLOCK_BOOTTIME`, not from installation. Reserve 2000 ms for writing and confirmation. The controller withholds another 500 ms for transit and resampling and rounds down to seconds. The worker checks remaining time again and verifies kernel expiry by readback. Pending checks never extend a lease. An ambiguous write means unknown, alarm and serialized closure retries.
 
 A single privileged daemon would simplify coordination but expose network administration to client and provider parsers. Trusting only the tunnel interface would miss exit changes on the same link. Even with checks targeted every three seconds, traffic can use a changed exit before detection and confirmed revocation. Short leases trade availability during slow checks for bounded residual access only while the base rules and kernel timer remain intact.

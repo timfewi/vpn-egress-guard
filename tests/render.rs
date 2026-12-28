@@ -109,6 +109,32 @@ fn inventory_matches_independent_dual_stack_fixture_in_order() {
         ));
         check(format!("{tunnel} meta oif @lease {dst} {global} {data}"));
     }
+    assert_eq!(
+        lines.next(),
+        Some(
+            "add chain inet vpn_guard recovery_observe { type filter hook input priority 10; policy accept; }"
+        )
+    );
+    for (ip, family, peer) in [("ip", 4, "100.64.1.2"), ("ip6", 6, "fd7a:115c:a1e0::2")] {
+        assert_eq!(
+            lines.next().unwrap(),
+            format!(
+                "add set inet vpn_guard recovery{family} {{ typeof {ip} daddr . tcp sport . ct id; flags dynamic,timeout; timeout 2s; size 128; }}"
+            )
+        );
+        assert_eq!(
+            lines.next().unwrap(),
+            format!(
+                "add rule inet vpn_guard recovery_observe iifname \"tailscale0\" {ip} saddr {peer} tcp dport 22 tcp flags == syn ct direction original ct state new socket cgroupv2 level 1 \"vpnrecovery.slice\" add @recovery{family} {{ {ip} daddr . tcp sport . ct id }} comment \"guard-syn{family}\""
+            )
+        );
+        assert_eq!(
+            lines.next().unwrap(),
+            format!(
+                "add rule inet vpn_guard output oifname \"tailscale0\" meta skuid 0 {ip} daddr {peer} tcp sport 22 tcp flags == syn,ack ct direction reply ct state established {ip} saddr . tcp dport . ct id @recovery{family} accept comment \"guard-synack{family}\""
+            )
+        );
+    }
     assert_eq!(lines.next(), None);
 }
 

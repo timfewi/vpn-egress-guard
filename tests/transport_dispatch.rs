@@ -32,7 +32,7 @@ fn one_guard_for_all_sizes_including_bootstrap_services() {
         }
         let batch = result.unwrap();
         assert!(batch.len() < 32 * 1024);
-        assert_eq!(batch.matches("socket cgroupv2").count(), 3);
+        assert_eq!(batch.matches("socket cgroupv2").count(), 5);
         assert_eq!(batch.matches("vpntransport.slice").count(), 1);
         assert_eq!(batch.matches("jump transport").count(), 1);
         assert!(batch.contains("output meta oifname \"uplink0\" meta skuid 0 socket cgroupv2 level 1 \"vpntransport.slice\" jump transport comment \"guard-transport\""));

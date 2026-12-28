@@ -68,6 +68,35 @@ actual kernel before relying on IPv6 or recovery.
 
 ## Recovery
 
+An initial SYN-ACK may have root credentials and a conntrack reply but no
+matching connected socket at output. Move **only** that exception's cgroup
+check to the incoming bare SYN's listener. Trust the level-one slice to
+contain only the intended root listener. Require exclusive port ownership,
+authenticated peer addresses, SSH authentication and reliable conntrack in
+this namespace. No alternate listeners, socket handoff, user-controlled
+root process, delegated low ports, NAT, untracked traffic or helper-created
+expectations. A listener replacement may inherit the benefit of an old key
+for up to two seconds. Stop traffic and reset the table before changing
+ownership, peer or wiring. A socket lookup is not authentication.
+
+The [key](network-policy.md#listener-evidence-not-an-inbound-permission) is
+not a secret or a unique connection certificate. ID collision or reuse
+with the same addresses and ports, a replay or a retransmitted SYN-ACK can
+match a live key. Adding the same SYN again does not refresh its expiry.
+After expiry or a reset, retransmission may fail unless another qualifying
+SYN creates new evidence. Exhausting either 128-key set can prevent new
+connections, not open a broader permission. Never use these observations
+as a lease, device proof or means to extend access.
+
+Exact flags exclude ECN negotiation and other flag variants on this path.
+Flags do **not** prove absence of data, validate TCP sequence numbers or rule
+out TCP Fast Open. Require Fast Open and data-bearing handshakes disabled
+and qualify the actual listener and stack. Ordinary SSH data still requires
+the connected root socket in its slice. Unsupported behavior, saturation,
+loss of the tunnel or a failed reset may strand recovery. Use total drop
+without wiring, report unconfirmed enforcement as unknown, and never fall
+back to a broad established or port-only rule.
+
 Before enabling, qualify an independent console and narrow SSH response path
 to an approved management peer for both existing and newly authorized sessions.
 Never assume a blanket established-flow exception. On alarm use the console,
