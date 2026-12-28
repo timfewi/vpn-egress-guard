@@ -1,6 +1,7 @@
 # Unsigned candidate and release gates
 
-**Local review only. No signing, publication or deployment approval.** The
+**The unsigned build is for local review only.** Signing, binary publication
+and deployment each require separate approval. The
 first build target is x86_64 Linux. The service defaults to off. A successful
 build demonstrates a source and archive contract, not working host protection.
 Keep the previous qualified release and matching configuration available. Use
@@ -97,7 +98,8 @@ establish that those obligations have been met.
    remotes, lock URLs, examples, workflow permissions, logs and outputs. Scan
    history and artifacts for secrets privately. Reject private history or
    uncertain rights. Verify the approved project license against the source
-   and inventory. An authenticated private reporting channel is still missing.
+   and inventory. Confirm that GitHub private vulnerability reporting is
+   enabled and the [report form](../SECURITY.md#report-privately) is reachable.
    The owner must approve notices, attribution, the reporting process and the
    exact source refs before any publication.
 2. **Reproducibility.** On two clean, independent builders of the same

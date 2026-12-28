@@ -98,8 +98,9 @@ See [build inputs](docs/build.md), [architecture](docs/architecture.md),
 [operator protocol](docs/status.md), [privacy](docs/privacy.md),
 [recovery](docs/recovery.md), [measurements](docs/benchmarks.md) and
 [release gates](docs/release.md). Read [contributing](CONTRIBUTING.md) and
-[security](SECURITY.md) before sharing anything. Project publication remains
-on hold pending rights review, attribution and private reporting arrangements.
+[security](SECURITY.md) before sharing anything. If you suspect a security
+issue, [report it privately](https://github.com/timfewi/vpn-egress-guard/security/advisories/new).
+There is no supported production release.
 
 ## License
 

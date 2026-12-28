@@ -33,7 +33,8 @@ The [worker](worker.md) and [host integration](recovery.md) still require
 real kernel, service and recovery exercises. An in-memory test of a transport
 or a synthetic transaction is not evidence that the full deployment works.
 
-Publication remains blocked pending owner approval, attribution and rights
-review. Compatibility means matching the safe behavior, not retaining unsafe
-options or disclosing identifiers in status. Do not carry private configurations
+Before publishing a migration, verify the rights to each contribution,
+preserve required attribution and obtain owner approval for the exact
+[source revision](release.md#independent-gates). Preserve safe behavior
+and keep identifiers out of status. Do not carry private configurations
 or credentials into source, CI or artifacts.

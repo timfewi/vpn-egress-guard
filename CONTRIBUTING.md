@@ -67,7 +67,8 @@ reviewed artifacts and an isolated operator, never a privileged CI job.
    qualification with the exact artifacts before deployment.
 4. Review dependency provenance, licenses, attribution, feature changes and
    hashes explicitly. The project uses the [PolyForm Noncommercial
-   License 1.0.0](LICENSE). Contributor terms and a confirmed private
-   reporting channel still need review. Confirm rights before accepting
-   contributions. Follow the [release gates](docs/release.md) before
-   publishing any build.
+   License 1.0.0](LICENSE). Confirm the right to contribute under those
+   terms and preserve any required notices and attribution. Use the
+   [private reporting channel](SECURITY.md#report-privately) for security
+   issues. Follow the [release gates](docs/release.md) before publishing
+   any build.

@@ -1,7 +1,8 @@
 # Operator handoff
 
 **Review candidate only. Leave the service disabled and keep the previous
-qualified release path available.** There is no permission to deploy or publish.
+qualified release path available.** The source review does not authorize
+deploying the service or publishing a binary release.
 A build, a JSON verdict and a systemd `active` state answer different questions.
 None establishes where packets went. If protection is in doubt, isolate upstream
 or physically and use the independent console. Do not remove the filter.
