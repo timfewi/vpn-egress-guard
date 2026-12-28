@@ -8,11 +8,6 @@ leaves through the selected Mullvad exit node on Tailscale. It compares the
 exit identity, routes, public IPv4 and IPv6 addresses, and DNS observations.
 A separate worker grants outbound access through nftables for a limited time.
 
-> [!WARNING]
-> **Experimental and disabled by default.** No host has passed deployment
-> qualification. Use the offline examples below. Enabling the guard on a
-> machine you depend on could cut off remote access.
-
 ## Try it offline
 
 Use a non-root account on x86_64 Linux with Git and Nix (`flakes` and
