@@ -44,7 +44,8 @@ target/debug/vpnctl explain --offline examples/evidence.json
 Use the file-based export for a read-only indicator. Without a fresh,
 trusted summary it returns `{"state":"unknown"}`, even after a successful
 offline walkthrough. Plain `vpnctl status` requires an authorized connection
-to a running controller. Never substitute it for the export in an app.
+to a running controller and prints a view for people in a terminal. Never
+substitute it for the export in an app.
 
 Read [the status contract](../../../docs/status.md) and locate the target's
 existing process runner, state model, UI and test harness. Implement the

@@ -10,8 +10,9 @@ use crate::{
         control::{Code, Response},
         worker::{FAILED, Proof},
     },
-    provider::{self, Facts, local::SystemApi, probe::Https},
+    provider::{self, Facts, local::SystemApi, probe::Https, trace::Trace},
 };
+use std::sync::Arc;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 pub(super) struct Check {
@@ -19,6 +20,7 @@ pub(super) struct Check {
     pub(super) proof: Proof,
     pub(super) events: Uuid,
     pub(super) call: Option<Call>,
+    trace: Arc<Trace>,
 }
 impl Drop for Check {
     fn drop(&mut self) {
@@ -31,6 +33,7 @@ impl Controller {
             return Err(UNAVAILABLE);
         }
         let start = boottime();
+        let trace = Arc::new(Trace::default());
         let result = async {
             if self.interlock.pending()
                 || !self.current()
@@ -42,8 +45,9 @@ impl Controller {
             let monitor = self.monitor.clone();
             let before = self
                 .interlock
-                .read(provider::snapshot(&SystemApi, &*monitor, &intent))
+                .read(provider::snapshot(&SystemApi, &*monitor, &intent, &trace))
                 .await?;
+            self.journal.sampled(&before.selected.exit.relay);
             if self.interlock.pending()
                 || !self.current()
                 || self
@@ -68,24 +72,27 @@ impl Controller {
                 return Err(UNAVAILABLE);
             }
             let events = before.path.events;
+            let progress = trace.clone();
             let task = tokio::spawn(async move {
                 let web = Https {
                     v4: before.path.path.v4,
                     v6: before.path.path.v6,
                 };
-                provider::inspect(&SystemApi, &*monitor, &intent, &web, &before).await
+                provider::inspect(&SystemApi, &*monitor, &intent, &web, &before, &progress).await
             });
             self.pending = Some(Check {
                 proof,
                 events,
                 task,
                 call: call.take(),
+                trace: trace.clone(),
             });
             self.next = start.checked_add(lease::INTERVAL).ok_or(UNAVAILABLE)?;
             Ok(())
         }
         .await;
         if result.is_err() {
+            self.journal.failed(trace.checks(), boottime());
             self.recover().await?;
             if let Some(call) = call {
                 call.refuse(Code::VerificationFailed);
@@ -97,19 +104,20 @@ impl Controller {
         let mut pending = self.pending.take().ok_or(FAILED)?;
         let call = pending.call.take();
         let proof = pending.proof;
+        let mut checks = pending.trace.checks();
         let Ticket {
             epoch, start_ms, ..
         } = proof.ticket;
         let result = async {
             let (after, facts) = result?;
             let now = boottime();
-            let valid = facts
-                .evidence(
-                    self.machine.epoch().generation,
-                    epoch.generation,
-                    now.checked_sub(start_ms).ok_or(FAILED)?,
-                )
-                .agrees()
+            let evidence = facts.evidence(
+                self.machine.epoch().generation,
+                epoch.generation,
+                now.checked_sub(start_ms).ok_or(FAILED)?,
+            );
+            checks.refute(&evidence);
+            let valid = evidence.agrees()
                 && !self.interlock.pending()
                 && self.current()
                 && self.monitor.stamp()? == after.path.events
@@ -152,6 +160,7 @@ impl Controller {
             if let Some(goal) = &mut self.goal {
                 goal.reject();
             }
+            self.journal.failed(checks, boottime());
             self.recover().await?;
             if let Some(call) = call {
                 call.refuse(Code::VerificationFailed);
@@ -161,6 +170,7 @@ impl Controller {
         if let Some(goal) = &mut self.goal {
             goal.verified();
         }
+        self.journal.passed(checks, boottime());
         if let Some(call) = call {
             call.answer(Response::Ok {});
         }

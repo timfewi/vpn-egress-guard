@@ -9,10 +9,14 @@ use std::{
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use vpn_egress_guard::{
-    domain::profile::Intent,
+    domain::{
+        diagnosis::{Check, Checks, Outcome},
+        profile::Intent,
+    },
     provider::catalog::{Action, Local},
     provider::local,
-    provider::probe::{Family, Query, Reply, Web},
+    provider::probe::{Family, LOOKUP, Query, Reply, Web},
+    provider::trace::Trace,
     provider::{self, Routes},
 };
 
@@ -63,7 +67,7 @@ impl Web for Service {
                 json!({"ip":ip,"mullvad_exit_ip":self.damage!="exit","mullvad_exit_ip_hostname":relay}).to_string()
             }
             Query::Independent if family==Family::V6 => match self.damage {
-                "partial"=>return Err("no IPv6"), "wrong"=>"2a00:100:100::124".into(),
+                "partial"=>return Err("no IPv6"), "lookup"=>return Err(LOOKUP), "wrong"=>"2a00:100:100::124".into(),
                 "family"=>"51.251.251.253".into(), "timeout"=>std::future::pending().await,
                 "size"=>"x".repeat(16_385),"redirect"=>{status=302;ip.to_string()},_=>ip.to_string(),
             },
@@ -86,6 +90,10 @@ impl Web for Service {
 }
 
 async fn approves(damage: &'static str) -> bool {
+    observe(damage).await.0
+}
+async fn observe(damage: &'static str) -> (bool, Checks) {
+    let trace = Trace::default();
     let api = Api(AtomicU8::default());
     let paths = Paths(AtomicU8::default());
     let intent = Intent::Pinned("node1".into());
@@ -93,18 +101,24 @@ async fn approves(damage: &'static str) -> bool {
         damage,
         nonces: Mutex::default(),
     };
-    let before = provider::snapshot(&api, &paths, &intent).await.unwrap();
+    let before = provider::snapshot(&api, &paths, &intent, &trace)
+        .await
+        .unwrap();
     if damage == "routes" {
         paths.0.store(1, Ordering::SeqCst);
     }
     if damage == "rotation" {
         api.0.store(1, Ordering::SeqCst);
     }
-    let Ok((_, facts)) = provider::inspect(&api, &paths, &intent, &web, &before).await else {
-        return false;
+    let Ok((_, facts)) = provider::inspect(&api, &paths, &intent, &web, &before, &trace).await
+    else {
+        return (false, trace.checks());
     };
     assert_eq!(web.nonces.lock().unwrap().len(), 6);
-    facts.evidence(12, 12, 100).agrees()
+    let evidence = facts.evidence(12, 12, 100);
+    let mut checks = trace.checks();
+    checks.refute(&evidence);
+    (evidence.agrees(), checks)
 }
 
 #[tokio::test]
@@ -128,6 +142,28 @@ async fn only_consistent_observations_can_agree() {
         "rotation",
     ] {
         assert!(!approves(failure).await, "{failure}");
+    }
+}
+
+#[tokio::test]
+async fn a_failed_round_names_the_check_that_failed() {
+    for (damage, expected) in [
+        ("", None),
+        ("exit", Some(Check::Ipv4)),
+        ("relay", Some(Check::Exit)),
+        ("split", Some(Check::Exit)),
+        ("rotation", Some(Check::Exit)),
+        ("routes", Some(Check::Path)),
+        ("partial", Some(Check::Ipv6)),
+        ("wrong", Some(Check::Ipv6)),
+        ("lookup", Some(Check::Dns)),
+        ("suffix", Some(Check::Dns)),
+        ("untrusted", Some(Check::Dns)),
+    ] {
+        let (approved, checks) = observe(damage).await;
+        assert_eq!(approved, expected.is_none(), "{damage}");
+        assert_eq!(checks.failure(), expected, "{damage}");
+        assert!(expected.is_some() || checks.ipv6 == Outcome::Passed);
     }
 }
 
@@ -170,14 +206,17 @@ async fn automatic_verification_rejects_a_new_id_even_with_the_same_relay_label(
     let api = Automatic(AtomicU8::new(0));
     let paths = Paths(AtomicU8::new(0));
     let intent = Intent::Auto;
-    let before = provider::snapshot(&api, &paths, &intent).await.unwrap();
+    let trace = Trace::default();
+    let before = provider::snapshot(&api, &paths, &intent, &trace)
+        .await
+        .unwrap();
     for changed in [false, true] {
         api.0.store(u8::from(changed), Ordering::SeqCst);
         let web = Service {
             damage: "",
             nonces: Mutex::default(),
         };
-        let (_, facts) = provider::inspect(&api, &paths, &intent, &web, &before)
+        let (_, facts) = provider::inspect(&api, &paths, &intent, &web, &before, &trace)
             .await
             .unwrap();
         assert_eq!(facts.evidence(12, 12, 100).agrees(), !changed);

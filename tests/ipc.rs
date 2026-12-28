@@ -67,7 +67,7 @@ async fn send(body: Value, recorder: Arc<Recorder>) -> Response {
 #[tokio::test]
 async fn observer_is_not_a_controller_and_cannot_self_promote() {
     let recorder = backend(Role::Observer);
-    for op in ["status", "list", "lock", "select", "verify"] {
+    for op in ["status", "details", "list", "lock", "select", "verify"] {
         let mut cmd = json!({"command":op});
         if op == "select" {
             cmd["node"] = json!({"mode":"auto"});

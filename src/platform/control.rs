@@ -100,7 +100,14 @@ pub async fn call(path: &Path, command: Command) -> Result<Response, &'static st
     }
     let op = command.operation();
     timeout(Duration::from_secs(17), async {
-        let mut socket = UnixStream::connect(path).await.map_err(|_| UNAVAILABLE)?;
+        let mut socket = UnixStream::connect(path).await.map_err(|e| {
+            use std::io::ErrorKind::*;
+            match e.kind() {
+                PermissionDenied => "access denied, use root or an operator account",
+                NotFound | ConnectionRefused => "controller is not running",
+                _ => UNAVAILABLE,
+            }
+        })?;
         let uid = socket.peer_cred().map_err(|_| UNAVAILABLE)?.uid();
         // Socket activation creates the default listener as root. An explicit
         // alternate socket is a client-selected local peer, not daemon trust.

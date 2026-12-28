@@ -2,11 +2,13 @@
 //! with commands. Closing discards it. No select! cancels a privileged write.
 mod commands;
 pub mod goal;
+pub mod journal;
 pub mod scheduler;
 mod verification;
 mod worker_client;
 use crate::{
     domain::{
+        diagnosis::Reason,
         identity::{Observed, Stamp},
         lease::continuous,
         machine::{Machine, State},
@@ -32,6 +34,7 @@ use crate::{
 };
 use commands::{Call, accept, listener};
 use goal::Goal;
+use journal::Journal;
 use scheduler::{Dispatch, Interlock, Scheduler};
 use std::{path::Path, sync::Arc, time::Duration};
 use tokio::{
@@ -61,6 +64,7 @@ struct Controller {
     goal: Option<Goal>,
     intent: Option<Intent>,
     selected: Option<Exit>,
+    journal: Journal,
     pending: Option<Check>,
     next: u64,
 }
@@ -153,6 +157,7 @@ impl Controller {
             return Err(UNAVAILABLE);
         }
         if self.machine.state(boottime()) == State::Unknown {
+            self.journal.closed(Reason::Enforcement);
             return self.close(false).await;
         }
         let inspected = self
@@ -160,6 +165,7 @@ impl Controller {
             .inspect(self.machine.epoch(), self.machine.deadline())
             .await;
         if inspected.is_err() {
+            self.journal.closed(Reason::Enforcement);
             return self.close(false).await;
         }
         if !self.current() {
@@ -177,6 +183,7 @@ impl Controller {
         if seen == Some(check.events) && check.proof.ticket.epoch == self.machine.epoch() {
             return Ok(());
         }
+        self.journal.closed(Reason::NetworkChanged);
         self.recover().await?;
         self.settle();
         Ok(())
@@ -220,6 +227,7 @@ impl Controller {
                 item=queue.next(changed,audit,completed)=>Some(item?),
             };
             let Some(item) = item else {
+                self.journal.closed(Reason::Enforcement);
                 self.close(false).await?;
                 continue;
             };
@@ -236,7 +244,10 @@ impl Controller {
                 }
                 Dispatch::Changed => {
                     if self.intent.is_some() {
+                        self.journal.closed(Reason::NetworkChanged);
                         self.close(false).await?;
+                    } else {
+                        self.journal.changed();
                     }
                     self.settle();
                 }
@@ -301,6 +312,11 @@ async fn launch(listener: UnixListener) -> Result<()> {
         resolver,
         monitor,
         catalog: Catalog::default(),
+        journal: if goal.is_some() {
+            Journal::default()
+        } else {
+            Journal::held()
+        },
         goal,
         intent: None,
         selected: None,

@@ -3,8 +3,10 @@ pub mod catalog;
 pub mod local;
 pub mod probe;
 pub mod tls;
+pub mod trace;
 use crate::{
     domain::{
+        diagnosis::Check,
         identity::{Observed, label},
         lease::Evidence,
         profile::Intent,
@@ -15,6 +17,7 @@ use catalog::{Local, Selected};
 use probe::Web;
 use serde::Deserialize;
 use std::{future::Future, net::IpAddr};
+use trace::Trace;
 
 pub trait Routes: Sync {
     type Path: Eq + Send + Sync;
@@ -33,8 +36,12 @@ pub async fn snapshot<R: Routes>(
     api: &impl Local,
     routes: &R,
     intent: &Intent,
+    trace: &Trace,
 ) -> Result<Snapshot<R::Path>, &'static str> {
-    let (selected, path) = tokio::try_join!(catalog::current(api, intent), routes.sample())?;
+    let (selected, path) = tokio::try_join!(
+        trace.watch(Check::Exit, catalog::current(api, intent)),
+        trace.watch(Check::Path, routes.sample())
+    )?;
     Ok(Snapshot { selected, path })
 }
 
@@ -84,9 +91,10 @@ pub async fn inspect<R: Routes>(
     intent: &Intent,
     web: &impl Web,
     before: &Snapshot<R::Path>,
+    trace: &Trace,
 ) -> Result<(Snapshot<R::Path>, Facts), &'static str> {
-    let observations = probe::collect(web).await?;
-    let after = snapshot(api, routes, intent).await?;
+    let observations = probe::collect(web, trace).await?;
+    let after = snapshot(api, routes, intent, trace).await?;
     let facts = Facts {
         selected: before.selected.exit.relay.clone(),
         before: before.selected.exit.relay.clone(),
