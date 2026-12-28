@@ -45,6 +45,8 @@ let
     lib.recursiveUpdate dhcpSettings {
       networking.nftables.flushRuleset = true;
       systemd.targets.sleep.requires = lib.mkForce [ ];
+      services.tailscale.port = 0;
+      services.tailscale.package = pkgs.tailscale.overrideAttrs { version = "1.106.4"; };
       systemd.services.NetworkManager.serviceConfig.Slice = lib.mkForce "system.slice";
     }
   );
@@ -99,6 +101,8 @@ in
     && named "--accept-dns=true" dhcpHost.services.tailscale.extraSetFlags
     && named "vpnEgressGuard: conflicting firewall owner" (violations unsafeDhcp)
     && named "vpnEgressGuard: mandatory suspend fence missing" (violations unsafeDhcp)
+    && named "vpnEgressGuard: pre-provisioned Tailscale client required" (violations unsafeDhcp)
+    && named "vpnEgressGuard: unsupported Tailscale release" (violations unsafeDhcp)
     && named "vpnEgressGuard: service fencing or producer ordering changed" (violations unsafeDhcp)
   );
   enabled = proof "enabled" (
@@ -132,6 +136,10 @@ in
     && named "network-pre.target" guard.before
     && named "vpn-egress-guard-base.service" guard.requires
     && named "vpn-egress-guard-worker.service" controller.bindsTo
+    && writer.serviceConfig.RestartMode == "direct"
+    && units.tailscaled.serviceConfig.RestartMode == "direct"
+    && controller.unitConfig.StartLimitIntervalSec == "0"
+    && writer.unitConfig.StartLimitIntervalSec == "0"
     && named "vpn-egress-guard-worker.service" controller.after
     && named "vpn-egress-guard-init.service" writer.after
     &&

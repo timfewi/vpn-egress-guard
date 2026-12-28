@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 use std::sync::Mutex;
 use vpn_egress_guard::{
     domain::profile::Intent,
-    provider::catalog::{Action, Catalog, Local, apply, current},
+    provider::catalog::{Action, Catalog, Local, apply, current, successor},
 };
 
 struct Fake {
@@ -287,4 +287,29 @@ async fn snapshot_excludes_counters_but_binds_version_and_preferences() {
     assert!(baseline != current(&fake(data.clone(), false), &pin()).await.unwrap());
     data["Version"] = json!("1.106.7");
     assert!(baseline != current(&fake(data, true), &Intent::Auto).await.unwrap());
+}
+
+#[tokio::test]
+async fn successor_is_the_next_eligible_exit_in_relay_order() {
+    let peer = |id: &str, relay: &str, online: bool| json!({"ID":id, "DNSName":format!("{relay}.mullvad.ts.net."), "Online":online, "ExitNodeOption":true});
+    let mut data = report();
+    data["Peer"] = json!({
+        "a": peer("n1", "hill-1", true),
+        "b": peer("n2", "hill-2", false),
+        "c": peer("n3", "hill-3", true),
+        "d": peer("n4", "lake-1", true),
+    });
+    for (active, expected) in [("n1", "n3"), ("n3", "n4"), ("n4", "n1"), ("n2", "n1")] {
+        data["ExitNodeStatus"]["ID"] = json!(active);
+        let api = fake(data.clone(), false);
+        assert_eq!(successor(&api).await.unwrap().id, expected);
+        assert_eq!(*api.calls.lock().unwrap(), ["status"]);
+    }
+    data["ExitNodeStatus"] = Value::Null;
+    assert_eq!(
+        successor(&fake(data.clone(), false)).await.unwrap().id,
+        "n1"
+    );
+    data["Peer"] = json!({"b": peer("n2", "hill-2", false)});
+    assert!(successor(&fake(data, false)).await.is_err());
 }

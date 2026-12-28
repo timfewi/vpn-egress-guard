@@ -3,12 +3,12 @@
 use crate::{
     domain::{
         machine::State,
-        profile::{Intent, valid_id},
+        profile::{Choice, Intent, valid_id},
     },
     platform::files,
     protocol::status::{Export, TTL, evaluate, tag},
 };
-use rustix::fs::{AtFlags, Mode, OFlags, open, openat, renameat, unlinkat};
+use rustix::fs::{AtFlags, Mode, OFlags, open, openat, renameat, statat, unlinkat};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     ffi::OsStr,
@@ -62,11 +62,12 @@ pub fn publish(
 pub(crate) fn export(path: &Path, owner: u32) -> Option<Export> {
     load(path, PUBLIC, owner)
 }
+/// An explicit null records a lock. An absent key is not canonical.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Saved {
     version: u8,
-    intent: Intent,
+    intent: Option<Intent>,
 }
 
 fn valid(intent: &Intent) -> bool {
@@ -76,23 +77,27 @@ fn valid(intent: &Intent) -> bool {
     }
 }
 
-pub fn save(path: &Path, intent: &Intent) -> Result<()> {
-    if !valid(intent) {
-        return Err("invalid intent");
-    }
-    replace(
-        path,
-        PRIVATE,
-        &Saved {
-            version: 1,
-            intent: intent.clone(),
-        },
-    )
+pub fn save(path: &Path, choice: &Choice) -> Result<()> {
+    let intent = match choice {
+        Choice::Locked => None,
+        Choice::Selected(intent) if valid(intent) => Some(intent.clone()),
+        Choice::Selected(_) => return Err("invalid intent"),
+    };
+    replace(path, PRIVATE, &Saved { version: 1, intent })
 }
 
-pub fn restore(path: &Path, owner: u32) -> Option<Intent> {
-    let saved: Saved = load(path, PRIVATE, owner)?;
-    (saved.version == 1 && valid(&saved.intent)).then_some(saved.intent)
+/// Only a missing file means that no choice was made. Anything unreadable
+/// may have been a lock and must not be treated as absent.
+pub fn restore(path: &Path, owner: u32) -> Result<Option<Choice>> {
+    let (dir, name) = parent(path, PRIVATE)?;
+    if let Err(rustix::io::Errno::NOENT) = statat(&dir, name, AtFlags::SYMLINK_NOFOLLOW) {
+        return Ok(None);
+    }
+    let saved: Saved = load(path, PRIVATE, owner).ok_or(ERROR)?;
+    if saved.version != 1 || !saved.intent.as_ref().is_none_or(valid) {
+        return Err(ERROR);
+    }
+    Ok(Some(saved.intent.map_or(Choice::Locked, Choice::Selected)))
 }
 
 pub fn forget(path: &Path) -> Result<()> {

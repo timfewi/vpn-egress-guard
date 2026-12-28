@@ -92,18 +92,19 @@ fn next_change(fd: &OwnedFd, buffer: &mut [u8]) -> io::Result<bool> {
         (msg.bytes, msg.address.map(|addr| addr.pid()), msg.flags)
     };
     let data = buffer.get(..len).ok_or(io::ErrorKind::InvalidData)?;
-    validate_datagram(data, sender, flags).map_err(io::Error::other)?;
-    Ok(true)
+    validate_datagram(data, sender, flags).map_err(io::Error::other)
 }
 
 /// Check framing only. The sender port comes from sockaddr_nl, not nlmsg_pid,
 /// which can identify the requester even in a kernel multicast notification.
+/// Return whether any message can change which interface traffic leaves by.
 #[doc(hidden)]
 pub fn validate_datagram(
     mut data: &[u8],
     sender: Option<u32>,
     flags: MsgFlags,
-) -> Result<(), &'static str> {
+) -> Result<bool, &'static str> {
+    let mut relevant = false;
     if sender != Some(0) || !flags.is_empty() || data.is_empty() {
         return Err(LOST);
     }
@@ -123,6 +124,7 @@ pub fn validate_datagram(
             _ => return Err(LOST),
         };
         let mut attrs = data.get(16 + fixed..len).ok_or(LOST)?;
+        relevant |= redirects(kind, data[17]);
         while !attrs.is_empty() {
             let attr = attrs.first_chunk::<4>().ok_or(LOST)?;
             let size = usize::from(u16::from_ne_bytes([attr[0], attr[1]]));
@@ -133,5 +135,15 @@ pub fn validate_datagram(
         }
         data = &data[len..];
     }
-    Ok(())
+    Ok(relevant)
+}
+
+/// Address renewals and routes to single peers are routine. The filter only
+/// trusts the outgoing interface, and every check samples all routes again.
+fn redirects(kind: u16, prefix_length: u8) -> bool {
+    match kind {
+        libc::RTM_NEWADDR | libc::RTM_DELADDR => false,
+        libc::RTM_NEWROUTE | libc::RTM_DELROUTE => prefix_length == 0,
+        _ => true,
+    }
 }

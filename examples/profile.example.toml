@@ -3,4 +3,5 @@ schema_version = 1
 enabled = false
 provider = "tailscale-mullvad"
 policy = "strict"
+mode = "auto"
 selection = "auto"

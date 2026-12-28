@@ -3,18 +3,22 @@
 use std::{
     fs,
     future::{pending, ready},
-    os::unix::fs::PermissionsExt,
+    os::unix::fs::{MetadataExt, PermissionsExt},
+    path::PathBuf,
     sync::Mutex,
 };
 use uuid::Uuid;
 use vpn_egress_guard::{
-    controller::scheduler::{CAPACITY, Dispatch, audit_delay, inbox, restart},
+    controller::{
+        goal::{Goal, at_start},
+        scheduler::{CAPACITY, Dispatch, audit_delay, inbox, session},
+    },
     domain::{
         identity::{Observed, Path, Stamp},
         lease::{self, continuous},
         machine::{Decision, Epoch, Machine, State, Ticket},
         policy::DNS4,
-        profile::Intent,
+        profile::{Choice, Intent, Mode},
     },
     enforcement::worker::{Backend, Binding, Change, Entry, Fence, Writer},
     platform::status,
@@ -154,43 +158,104 @@ async fn failed_close_or_expired_authority_never_writes_preferences() {
 }
 
 #[test]
-fn restart_discards_even_a_valid_hint_or_fails_before_dispatch() {
-    let root = tempfile::tempdir().unwrap();
-    let hint = root.path().join("intent.json");
-    fs::set_permissions(root.path(), fs::Permissions::from_mode(0o700)).unwrap();
-    let epoch = Epoch {
-        session: Uuid::from_u128(123),
-        generation: 0,
+fn every_session_starts_locked_without_a_deadline() {
+    let epoch = |id, generation| Epoch {
+        session: Uuid::from_u128(id),
+        generation,
     };
-    status::save(&hint, &Intent::Auto).unwrap();
-    // Crash during removal. A valid stale file cannot select on a new session.
-    fs::set_permissions(root.path(), fs::Permissions::from_mode(0o755)).unwrap();
-    assert!(status::forget(&hint).is_err());
-    assert!(restart::<()>(epoch, &hint).is_err());
-    assert!(hint.exists());
-    fs::set_permissions(root.path(), fs::Permissions::from_mode(0o700)).unwrap();
-    assert!(
-        restart::<()>(
-            Epoch {
-                generation: 1,
-                ..epoch
-            },
-            &hint
-        )
-        .is_err()
-    );
-    for id in 1..=2 {
-        let fresh = restart::<()>(
-            Epoch {
-                session: Uuid::from_u128(id),
-                ..epoch
-            },
-            &hint,
-        )
-        .unwrap();
-        assert!(!hint.exists());
-        assert_eq!(fresh.state(100), State::Locked);
-        assert_eq!(fresh.deadline(), None);
+    assert!(session::<()>(epoch(123, 1)).is_err());
+    assert!(session::<()>(epoch(0, 0)).is_err());
+    let fresh = session::<()>(epoch(123, 0)).unwrap();
+    assert_eq!(fresh.state(100), State::Locked);
+    assert_eq!(fresh.deadline(), None);
+}
+
+struct Record {
+    root: tempfile::TempDir,
+    path: PathBuf,
+    owner: u32,
+}
+impl Record {
+    fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let record = Self {
+            path: root.path().join("intent.json"),
+            owner: root.path().metadata().unwrap().uid(),
+            root,
+        };
+        record.directory(0o700);
+        record
+    }
+    fn directory(&self, mode: u32) {
+        fs::set_permissions(self.root.path(), fs::Permissions::from_mode(mode)).unwrap();
+    }
+    fn start(&self, mode: Mode, configured: &Intent) -> Result<Option<Goal>, &'static str> {
+        at_start(mode, configured, &self.path, self.owner)
+    }
+}
+fn pinned(id: &str) -> Intent {
+    Intent::Pinned(id.into())
+}
+
+#[test]
+fn manual_start_discards_a_choice_or_fails_before_dispatch() {
+    let record = Record::new();
+    status::save(&record.path, &Choice::Selected(Intent::Auto)).unwrap();
+    record.directory(0o755);
+    assert!(record.start(Mode::Manual, &Intent::Auto).is_err());
+    assert!(record.path.exists());
+    record.directory(0o700);
+    for _ in 0..2 {
+        assert!(record.start(Mode::Manual, &Intent::Auto).unwrap().is_none());
+        assert!(!record.path.exists());
+    }
+}
+
+#[test]
+fn automatic_start_repeats_a_permitted_choice_but_never_opens_a_lock() {
+    let record = Record::new();
+    let wanted = |configured: &Intent| {
+        record
+            .start(Mode::Auto, configured)
+            .unwrap()
+            .map(|goal| goal.intent().clone())
+    };
+    assert!(wanted(&Intent::Auto) == Some(Intent::Auto));
+    assert!(wanted(&pinned("node1")) == Some(pinned("node1")));
+    status::save(&record.path, &Choice::Selected(pinned("node2"))).unwrap();
+    assert!(wanted(&Intent::Auto) == Some(pinned("node2")));
+    assert!(wanted(&pinned("node1")) == Some(pinned("node1")));
+    status::save(&record.path, &Choice::Locked).unwrap();
+    assert!(wanted(&Intent::Auto).is_none());
+    assert!(wanted(&pinned("node1")).is_none());
+    fs::write(&record.path, "damaged").unwrap();
+    assert!(wanted(&Intent::Auto).is_none());
+}
+
+#[test]
+fn only_an_automatic_goal_moves_after_consecutive_rejections() {
+    for (intent, moves) in [(Intent::Auto, true), (pinned("node1"), false)] {
+        let mut goal = Goal::new(intent);
+        for _ in 0..2 {
+            goal.reject();
+        }
+        goal.verified();
+        for _ in 0..2 {
+            goal.reject();
+            assert!(!goal.exhausted());
+        }
+        goal.reject();
+        assert_eq!(goal.exhausted(), moves);
+    }
+    let mut goal = Goal::new(Intent::Auto);
+    for id in ["node2", "node3"] {
+        for _ in 0..3 {
+            goal.reject();
+        }
+        assert!(goal.exhausted());
+        goal.replace(id.into());
+        assert!(!goal.exhausted());
+        assert!(*goal.intent() == pinned(id));
     }
 }
 

@@ -72,3 +72,36 @@ fn rejects_bad_lengths_and_trailing_fragments() {
         assert!(!accepted(&bytes));
     }
 }
+
+#[test]
+fn only_links_rules_and_default_routes_redirect_traffic() {
+    let redirects = |bytes: &[u8]| validate_datagram(bytes, Some(0), MsgFlags::empty()).unwrap();
+    let route = |kind, prefix| {
+        let mut bytes = frame(kind, 28);
+        bytes[17] = prefix;
+        bytes
+    };
+    let mut routine = Vec::new();
+    for kind in [libc::RTM_NEWADDR, libc::RTM_DELADDR] {
+        routine.extend(frame(kind, 24));
+    }
+    for kind in [libc::RTM_NEWROUTE, libc::RTM_DELROUTE] {
+        for prefix in [1, 24, 32, 128] {
+            routine.extend(route(kind, prefix));
+        }
+    }
+    assert!(!redirects(&routine));
+    for change in [
+        frame(libc::RTM_NEWLINK, 32),
+        frame(libc::RTM_DELLINK, 32),
+        frame(libc::RTM_NEWRULE, 28),
+        frame(libc::RTM_DELRULE, 28),
+        route(libc::RTM_NEWROUTE, 0),
+        route(libc::RTM_DELROUTE, 0),
+    ] {
+        assert!(redirects(&change));
+        assert!(redirects(
+            &[routine.clone(), change, routine.clone()].concat()
+        ));
+    }
+}

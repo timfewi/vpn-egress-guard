@@ -9,9 +9,18 @@ struct Schema {
     enabled: bool,
     provider: String,
     policy: String,
+    mode: Option<String>,
     selection: String,
     exit_id: Option<String>,
     dhcp: Option<super::policy::DhcpProfile>,
+}
+
+/// Whether the controller opens verified access by itself or only on request.
+/// Neither mode grants anything without a complete fresh verification.
+#[derive(PartialEq, Eq, Clone, Copy, Debug)]
+pub enum Mode {
+    Auto,
+    Manual,
 }
 
 #[derive(PartialEq, Eq, Clone, Serialize, Deserialize)]
@@ -19,6 +28,20 @@ struct Schema {
 pub enum Intent {
     Auto,
     Pinned(String),
+}
+
+/// The operator's last durable decision, never evidence or a grant.
+#[derive(PartialEq, Eq, Clone)]
+pub enum Choice {
+    Locked,
+    Selected(Intent),
+}
+
+impl Intent {
+    /// Only an automatic profile leaves the choice of exit to the operator.
+    pub fn permits(&self, requested: &Intent) -> bool {
+        matches!(self, Intent::Auto) || self == requested
+    }
 }
 
 pub fn valid_id(id: &str) -> bool {
@@ -32,6 +55,7 @@ pub fn valid_id(id: &str) -> bool {
 #[derive(PartialEq, Eq, Clone)]
 pub struct Profile {
     pub dhcp: Option<super::policy::DhcpProfile>,
+    pub mode: Mode,
     enabled: bool,
     selection: Intent,
 }
@@ -49,6 +73,11 @@ impl Profile {
         if input.provider != "tailscale-mullvad" || input.policy != "strict" {
             return Err("unsupported policy");
         }
+        let mode = match input.mode.as_deref() {
+            None | Some("auto") => Mode::Auto,
+            Some("manual") => Mode::Manual,
+            Some(_) => return Err("invalid mode"),
+        };
         let selection = match (input.selection.as_str(), input.exit_id) {
             ("auto", None) => Intent::Auto,
             ("pinned", Some(id)) if valid_id(&id) => Intent::Pinned(id),
@@ -59,6 +88,7 @@ impl Profile {
         }
         Ok(Self {
             dhcp: input.dhcp,
+            mode,
             enabled: input.enabled,
             selection,
         })

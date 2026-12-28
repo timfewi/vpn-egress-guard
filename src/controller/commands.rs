@@ -2,16 +2,23 @@
 use crate::{
     controller::{
         Controller, INTENT, Result, UNAVAILABLE,
+        goal::Goal,
         scheduler::{Admission, Gate},
     },
-    domain::{policy::OPERATOR, profile::Intent},
+    domain::{
+        policy::OPERATOR,
+        profile::{Choice, Intent, Mode},
+    },
     platform::{
         clock::boottime,
         control::{self, Permit},
         status,
     },
     protocol::control::{Code, Command, Health, Node, Response, Role, SOCKET},
-    provider::{catalog::Exit, local::SystemApi},
+    provider::{
+        catalog::{self, Exit},
+        local::SystemApi,
+    },
 };
 use std::{path::Path, sync::Arc};
 use tokio::{
@@ -122,24 +129,86 @@ pub(super) async fn accept(
 }
 
 impl Controller {
-    async fn select(&mut self, intent: Intent, expected: Option<Exit>, call: &Call) -> Result<()> {
-        if !self.permitted(&intent) || self.interlock.pending() || !call.current() {
+    /// Without a call, repeat an earlier choice. An exit that Tailscale
+    /// already uses is only verified again, not requested again.
+    async fn select(
+        &mut self,
+        intent: Intent,
+        expected: Option<Exit>,
+        call: Option<&Call>,
+    ) -> Result<()> {
+        let wanted = || call.is_none_or(Call::current);
+        if !self.profile.intent().permits(&intent) || self.interlock.pending() || !wanted() {
             return Err(UNAVAILABLE);
         }
         self.close(true).await?;
-        status::forget(Path::new(INTENT))?;
-        self.interlock
-            .preferences(
-                self.machine.state(boottime()),
-                &SystemApi,
-                &intent,
-                expected.as_ref(),
-                || self.current() && call.current(),
-            )
-            .await?;
+        let unchanged = match call {
+            Some(call) => {
+                self.adopt(call, &intent)?;
+                false
+            }
+            None => self
+                .interlock
+                .read(catalog::current(&SystemApi, &intent))
+                .await
+                .is_ok(),
+        };
+        if !unchanged {
+            self.interlock
+                .preferences(
+                    self.machine.state(boottime()),
+                    &SystemApi,
+                    &intent,
+                    expected.as_ref(),
+                    || self.current() && wanted(),
+                )
+                .await?;
+        }
         self.selected = expected;
         self.intent = Some(intent);
         Ok(())
+    }
+    /// In auto mode an operator's selection survives failed checks and
+    /// restarts. Verifying after a lock returns to the profile's choice.
+    fn adopt(&mut self, call: &Call, intent: &Intent) -> Result<()> {
+        let record = Path::new(INTENT);
+        let selected = matches!(call.command, Command::Select { .. });
+        if self.profile.mode == Mode::Manual {
+            return status::forget(record);
+        }
+        if selected {
+            status::save(record, &Choice::Selected(intent.clone()))?;
+        } else if self.goal.is_none() {
+            status::forget(record)?;
+        } else {
+            return Ok(());
+        }
+        self.goal = Some(Goal::new(intent.clone()));
+        Ok(())
+    }
+    /// An admitted lock outlives this process, even if its caller has gone.
+    pub(super) fn release(&mut self) -> Result<()> {
+        self.goal = None;
+        let record = Path::new(INTENT);
+        match self.profile.mode {
+            Mode::Auto => status::save(record, &Choice::Locked),
+            Mode::Manual => status::forget(record),
+        }
+    }
+    pub(super) async fn resume(&mut self) -> Result<()> {
+        let Some(goal) = self.goal.as_mut() else {
+            return Ok(());
+        };
+        if goal.exhausted()
+            && let Ok(exit) = self.interlock.read(catalog::successor(&SystemApi)).await
+        {
+            goal.replace(exit.id);
+        }
+        let intent = goal.intent().clone();
+        if self.select(intent, None, None).await.is_err() {
+            return self.recover().await;
+        }
+        self.begin(None).await
     }
     async fn resolve(&mut self, node: &Node) -> Result<(Intent, Option<Exit>)> {
         let chosen = match node {
@@ -188,11 +257,11 @@ impl Controller {
                 }
             },
             Command::Lock {} => {
-                // Clear any durable hint even if acknowledgement is lost.
+                // Record the lock even if acknowledgement of closure is lost.
                 let closed = self.close(false).await;
-                let forgotten = status::forget(Path::new(INTENT));
+                let recorded = self.release();
                 closed?;
-                if forgotten.is_err() {
+                if recorded.is_err() {
                     call.refuse(Code::SelectionRemovalFailed);
                 } else {
                     call.answer(Response::Ok {});
@@ -203,12 +272,9 @@ impl Controller {
                     call.refuse(Code::Unavailable);
                     return Ok(());
                 }
-                if self.intent.is_none()
-                    && self
-                        .select(self.profile.intent().clone(), None, &call)
-                        .await
-                        .is_err()
-                {
+                let configured = self.profile.intent();
+                let intent = self.goal.as_ref().map_or(configured, Goal::intent).clone();
+                if self.intent.is_none() && self.select(intent, None, Some(&call)).await.is_err() {
                     self.recover().await?;
                     call.refuse(Code::Unavailable);
                     return Ok(());
@@ -221,7 +287,7 @@ impl Controller {
                     call.refuse(Code::InvalidRequest);
                     return Ok(());
                 };
-                if self.select(intent, expected, &call).await.is_err() {
+                if self.select(intent, expected, Some(&call)).await.is_err() {
                     self.recover().await?;
                     call.refuse(Code::Unavailable);
                     return Ok(());

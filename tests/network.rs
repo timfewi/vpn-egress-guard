@@ -19,6 +19,17 @@ fn links() -> Links {
         transport: vec!["30.1.2.3".parse().unwrap(), "2a00:1:2::3".parse().unwrap()],
     }
 }
+fn dhcp_links() -> Links {
+    Links {
+        dhcp: Some(DhcpProfile {
+            interface: "net0".into(),
+            router: "192.168.42.1".parse().unwrap(),
+            user: 1000,
+        }),
+        transport: vec![],
+        ..links()
+    }
+}
 fn packet(v6: bool) -> Packet {
     Packet {
         principal: Principal::Any,
@@ -275,13 +286,8 @@ async fn effective_app_verifier_and_dns_paths_must_agree_without_event_loss() {
 
 #[test]
 fn dhcp_restricts_bootstrap_and_leased_router_access() {
-    let mut wiring = links();
-    let router = "192.168.42.1".parse().unwrap();
-    wiring.dhcp = Some(DhcpProfile {
-        interface: "net0".into(),
-        router,
-        user: 1000,
-    });
+    let mut wiring = dhcp_links();
+    let router = wiring.dhcp.as_ref().unwrap().router;
     let rows = rules(&wiring);
     let allowed = |p: &Packet, grant| rows.iter().any(|r| r.permits(p, grant));
     let mut p = packet(false);
@@ -328,12 +334,7 @@ fn dhcp_restricts_bootstrap_and_leased_router_access() {
 
 #[test]
 fn dhcp_upstream_dns_is_transport_only_inside_the_tunnel() {
-    let mut wiring = links();
-    wiring.dhcp = Some(DhcpProfile {
-        interface: "net0".into(),
-        router: "192.168.42.1".parse().unwrap(),
-        user: 1000,
-    });
+    let wiring = dhcp_links();
     for addr in ["10.64.0.1", "fc00:bbbb:bbbb:bb01::1"] {
         let mut p = packet(addr.contains(':'));
         p.destination = addr.parse().unwrap();
@@ -348,6 +349,79 @@ fn dhcp_upstream_dns_is_transport_only_inside_the_tunnel() {
                         assert_eq!(
                             rules(&wiring).iter().any(|r| r.permits(&p, grant)),
                             user == Principal::Transport && link == Link::Tunnel
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn dhcp_tunnel_service_reaches_every_exit_relay_and_local_peer() {
+    let rows = rules(&dhcp_links());
+    let allowed = |p: &Packet| rows.iter().any(|r| r.permits(p, true));
+    let mut p = packet(false);
+    p.link = Link::Physical;
+    for principal in [
+        Principal::Transport,
+        Principal::Any,
+        Principal::Verifier,
+        Principal::Manager,
+    ] {
+        p.principal = principal;
+        let tunnel = principal == Principal::Transport;
+        for (address, relay, peer) in [
+            ("20.1.2.3", true, true),
+            ("192.168.42.9", false, true),
+            ("10.1.2.3", false, true),
+            ("127.0.0.1", false, false),
+            ("224.0.0.1", false, false),
+            ("255.255.255.255", false, false),
+        ] {
+            p.destination = address.parse().unwrap();
+            p.protocol = Transport::Tcp;
+            p.source_port = 45000;
+            p.destination_port = 443;
+            assert_eq!(allowed(&p), tunnel && relay, "{address}");
+            p.destination_port = 80;
+            assert!(!allowed(&p));
+            p.protocol = Transport::Udp;
+            for port in [3478, 41641, 51820] {
+                p.destination_port = port;
+                p.source_port = 41641;
+                assert_eq!(allowed(&p), tunnel && peer, "{address}");
+                p.source_port = 45000;
+                assert!(!allowed(&p));
+            }
+        }
+    }
+    let mut fixed = dhcp_links();
+    fixed.transport = links().transport;
+    assert!(rules(&fixed).is_empty());
+}
+
+#[test]
+fn dhcp_opens_mesh_peers_only_locally_or_inside_a_leased_tunnel() {
+    let rows = rules(&dhcp_links());
+    for address in ["100.77.1.9", "fd7a:115c:a1e0::19"] {
+        let mut p = packet(address.contains(':'));
+        p.destination = address.parse().unwrap();
+        for protocol in [Transport::Tcp, Transport::Udp] {
+            p.protocol = protocol;
+            for port in [22, 53, 443, 853, 8443] {
+                p.destination_port = port;
+                for link in [Link::Physical, Link::Tunnel, Link::Local] {
+                    p.link = link;
+                    for grant in [false, true] {
+                        let open = match link {
+                            Link::Physical => false,
+                            Link::Tunnel => grant,
+                            Link::Local => true,
+                        };
+                        assert_eq!(
+                            rows.iter().any(|r| r.permits(&p, grant)),
+                            open && !matches!(port, 53 | 853)
                         );
                     }
                 }

@@ -1,6 +1,7 @@
 //! Single-owner controller. Only the read-only probe future runs concurrently
 //! with commands. Closing discards it. No select! cancels a privileged write.
 mod commands;
+pub mod goal;
 pub mod scheduler;
 mod verification;
 mod worker_client;
@@ -30,12 +31,13 @@ use crate::{
     },
 };
 use commands::{Call, accept, listener};
+use goal::Goal;
 use scheduler::{Dispatch, Interlock, Scheduler};
 use std::{path::Path, sync::Arc, time::Duration};
 use tokio::{
     net::UnixListener,
     signal::unix::{SignalKind, signal},
-    sync::Notify,
+    sync::{Notify, watch},
     time::sleep,
 };
 use uuid::Uuid;
@@ -56,14 +58,21 @@ struct Controller {
     monitor: Arc<Monitor>,
     catalog: Catalog,
     boot: Uuid,
+    goal: Option<Goal>,
     intent: Option<Intent>,
     selected: Option<Exit>,
     pending: Option<Check>,
     next: u64,
 }
 impl Controller {
-    fn permitted(&self, intent: &Intent) -> bool {
-        matches!(self.profile.intent(), Intent::Auto) || intent == self.profile.intent()
+    /// Start of the next check, or of the next attempt after a closure.
+    fn target(&self) -> Option<u64> {
+        let wanted = self.intent.is_some() || self.goal.is_some();
+        (wanted && self.pending.is_none()).then_some(self.next)
+    }
+    /// Bring the next attempt forward, never postpone it.
+    fn settle(&mut self) {
+        self.next = self.next.min(boottime().saturating_add(goal::SETTLE));
     }
     fn publish(&self) -> Result<()> {
         let now = boottime();
@@ -95,6 +104,7 @@ impl Controller {
         self.cancel();
         self.intent = None;
         self.selected = None;
+        self.next = boottime().saturating_add(goal::RETRY);
         let epoch = if select {
             self.machine.select().ok_or(FAILED)?
         } else {
@@ -102,9 +112,19 @@ impl Controller {
         };
         self.invalidate_export();
         let acknowledged = self.writer.close(epoch).await.is_ok();
-        if !self.machine.confirm_close(epoch, acknowledged) {
+        if self.machine.confirm_close(epoch, acknowledged) {
+            return self.publish();
+        }
+        if select {
             return Err(FAILED);
         }
+        self.reconnect().await
+    }
+    /// The worker ends a session on any doubt, including a route change under
+    /// a grant. It confirms closure before it offers another session.
+    async fn reconnect(&mut self) -> Result<()> {
+        let epoch = self.writer.renew().await?;
+        self.machine = scheduler::session(epoch)?;
         self.publish()
     }
     fn current(&self) -> bool {
@@ -135,12 +155,30 @@ impl Controller {
         if self.machine.state(boottime()) == State::Unknown {
             return self.close(false).await;
         }
-        self.writer
+        let inspected = self
+            .writer
             .inspect(self.machine.epoch(), self.machine.deadline())
-            .await?;
+            .await;
+        if inspected.is_err() {
+            return self.close(false).await;
+        }
         if !self.current() {
             return Err(UNAVAILABLE);
         }
+        Ok(())
+    }
+    /// A selection can generate expected notifications before the sampled
+    /// stamp. Later events must never be swallowed.
+    async fn reconcile(&mut self, events: &mut watch::Receiver<Option<Uuid>>) -> Result<()> {
+        let Some(check) = &self.pending else {
+            return Ok(());
+        };
+        let seen = *events.borrow_and_update();
+        if seen == Some(check.events) && check.proof.ticket.epoch == self.machine.epoch() {
+            return Ok(());
+        }
+        self.recover().await?;
+        self.settle();
         Ok(())
     }
     async fn drive(&mut self, mut queue: Scheduler<Call>, fault: Arc<Notify>) -> Result<()> {
@@ -151,9 +189,8 @@ impl Controller {
             if !continuous(self.clocks, sample()) {
                 return Err("unexpected resume");
             }
-            let active = self.intent.is_some();
-            let recheck = (active && self.pending.is_none()).then_some(self.next);
-            let delay = scheduler::audit_delay(boottime(), periodic, recheck);
+            let waiting = self.intent.is_some() || self.goal.is_some();
+            let delay = scheduler::audit_delay(boottime(), periodic, self.target());
             let audit = async {
                 // A due audit must win against an always-ready normal queue.
                 if delay > 0 {
@@ -162,8 +199,8 @@ impl Controller {
             };
             let changed = async {
                 // Monitor health is also sampled on every audit and before
-                // selection. Ignore harmless churn only while already closed.
-                if !active {
+                // selection. Ignore harmless churn only while nothing is wanted.
+                if !waiting {
                     std::future::pending::<()>().await;
                 }
                 events.changed().await.map_err(|_| UNAVAILABLE)?;
@@ -179,30 +216,44 @@ impl Controller {
                 biased;
                 _=term.recv()=>return Ok(()),
                 _=fault.notified()=>return Err(FAILED),
-                _=self.writer.lost()=>return Err(FAILED),
-                item=queue.next(changed,audit,completed)=>item?,
+                _=self.writer.lost()=>None,
+                item=queue.next(changed,audit,completed)=>Some(item?),
+            };
+            let Some(item) = item else {
+                self.close(false).await?;
+                continue;
             };
             match item {
                 Dispatch::Lock(call) => {
                     // A lost public caller must not turn a cancelled check into
                     // a renewal. Terminating also retires the worker session.
                     if !call.current() {
+                        self.release()?;
                         return Err(UNAVAILABLE);
                     }
                     self.request(call).await?;
                     queue.finish_lock()?;
                 }
-                Dispatch::Changed => self.close(false).await?,
+                Dispatch::Changed => {
+                    if self.intent.is_some() {
+                        self.close(false).await?;
+                    }
+                    self.settle();
+                }
                 Dispatch::Audit => {
                     self.audit().await?;
                     if self.interlock.pending() {
                         continue;
                     }
                     self.publish()?;
-                    if self.intent.is_some()
-                        && recheck.is_some_and(|target| boottime() >= scheduler::recheck_at(target))
-                    {
+                    let due = self
+                        .target()
+                        .is_some_and(|target| boottime() >= scheduler::recheck_at(target));
+                    if due && self.intent.is_some() {
                         self.begin(None).await?;
+                    } else if due {
+                        self.resume().await?;
+                        self.reconcile(&mut events).await?;
                     }
                     // Avoid an immediate second audit after a slow exchange.
                     periodic = boottime().checked_add(500).ok_or(UNAVAILABLE)?;
@@ -211,15 +262,8 @@ impl Controller {
                     let selection = matches!(call.command, Command::Select { .. })
                         || (matches!(call.command, Command::Verify {}) && self.intent.is_none());
                     self.request(call).await?;
-                    // A selection can generate expected notifications before
-                    // the sampled stamp. Later events must never be swallowed.
-                    if selection && let Some(check) = self.pending.as_ref() {
-                        let seen = *events.borrow_and_update();
-                        if seen != Some(check.events)
-                            || check.proof.ticket.epoch != self.machine.epoch()
-                        {
-                            self.recover().await?;
-                        }
+                    if selection {
+                        self.reconcile(&mut events).await?;
                     }
                 }
                 Dispatch::Completed(result) => self.finish(result).await?,
@@ -233,9 +277,15 @@ async fn launch(listener: UnixListener) -> Result<()> {
     let boot = status::boot()?;
     status::publish(Path::new(EXPORT), boot, boottime(), State::Unknown, None)?;
     let (writer, epoch) = Client::connect().await?;
-    let machine = scheduler::restart(epoch, Path::new(INTENT))?;
+    let machine = scheduler::session(epoch)?;
     let (tx, rx, interlock) = scheduler::inbox();
     let profile = RuntimeProfile::load()?;
+    let goal = goal::at_start(
+        profile.mode,
+        profile.intent(),
+        Path::new(INTENT),
+        CONTROLLER,
+    )?;
     let monitor = Arc::new(Monitor::open(profile.dhcp.clone())?);
     // Keep the preflighted resolver identity even between verification attempts.
     let (bytes, resolver) = monitor.resolver_file()?;
@@ -251,6 +301,7 @@ async fn launch(listener: UnixListener) -> Result<()> {
         resolver,
         monitor,
         catalog: Catalog::default(),
+        goal,
         intent: None,
         selected: None,
         pending: None,

@@ -146,8 +146,11 @@ host activation. No live credentials are needed.
 | Network worker | Independently validates the request, updates nftables and reads the rules back from the kernel. |
 | `vpnctl` | Validates offline examples and sends operator requests to the controller. |
 
-A new selection requires confirmed closure. After a restart, the controller
-waits for explicit operator action. Reading status never renews a grant.
+A new selection requires confirmed closure. In the default **auto** mode the
+controller selects and verifies by itself after a start, a network change or a
+failed check. In **manual** mode it waits for an operator command. `vpnctl lock`
+stays locked in both modes, even across a restart. Reading status never renews
+a grant. See [profile modes](docs/profile.md#automatic-and-manual-mode).
 If the worker is unavailable, enforcement is **unknown**.
 
 The controller aims to recheck every three seconds. Traffic can pass through
@@ -180,7 +183,8 @@ Choose the profile by network configuration and recovery requirements.
   SSH reply path.
 * **[DHCP](docs/installation.md#experimental-dhcp-evaluation)** uses one
   NetworkManager interface and requires local console access with OpenSSH
-  disabled. This profile is experimental and remains unqualified.
+  disabled. Verified applications can also reach devices in the same tailnet.
+  This profile is experimental and remains unqualified.
 
 ## Development and review
 
@@ -188,7 +192,7 @@ Run `just` to list the [development commands](CONTRIBUTING.md#development-shortc
 Use `just check` for formatting, dependency pins and architecture checks.
 `just test` runs Cargo tests and `just bazel-test` runs the Bazel suites.
 `just ci` runs the [complete workflow](docs/ci.md), which compares 24 suites
-and 141 cases per runner.
+and 151 cases per runner.
 
 | Goal | Start here |
 | --- | --- |

@@ -83,3 +83,15 @@ fn no_service_account_can_authorize_itself_as_an_operator() {
     assert!(authorize(Role::from_uid(OPERATOR), Operation::Verify));
     assert!(!authorize(Role::from_uid(0), Operation::Direct));
 }
+
+#[test]
+fn a_crashed_dependency_returns_without_stopping_the_controller() {
+    let tunnel = include_str!("../systemd/tailscaled.service.d/egress.conf");
+    for unit in [WORK, tunnel] {
+        assert_eq!(directive(unit, "RestartMode"), "direct");
+    }
+    for unit in [WORK, DAEMON] {
+        assert_eq!(directive(unit, "Restart"), "on-failure");
+        assert_eq!(directive(unit, "StartLimitIntervalSec"), "0");
+    }
+}

@@ -2,7 +2,7 @@
 //! apparently harmless fallbacks, require a new topology review.
 use super::routes::BAD;
 use crate::domain::{
-    address::contains,
+    address::{MESH4, MESH6, contains},
     policy::{DNS4, DNS6, TUNNEL, UPLINK},
 };
 use serde_json::Value;
@@ -154,7 +154,7 @@ fn prefix(s: &str, v6: bool) -> Result<(IpAddr, u32)> {
     Ok((addr, len))
 }
 fn mesh(addr: IpAddr) -> bool {
-    contains("100.64.0.0/10", addr) || contains("fd7a:115c:a1e0::/48", addr)
+    contains(MESH4, addr) || contains(MESH6, addr)
 }
 fn link_host(addr: IpAddr) -> bool {
     contains("fe80::/64", addr) && !contains("fe80::/128", addr)

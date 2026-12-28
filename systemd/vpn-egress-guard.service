@@ -3,6 +3,7 @@ Description=Verified egress controller
 Requires=vpn-egress-guard.socket vpn-egress-guard-init.service
 BindsTo=vpn-egress-guard-worker.service tailscaled.service
 After=vpn-egress-guard-init.service vpn-egress-guard-worker.service vpn-egress-guard.socket tailscaled.service
+StartLimitIntervalSec=0
 
 [Service]
 Type=exec

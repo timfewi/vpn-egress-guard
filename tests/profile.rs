@@ -4,7 +4,7 @@ use std::{
     process::Command,
 };
 use vpn_egress_guard::{
-    domain::profile::{Intent, LIMIT, Profile},
+    domain::profile::{Intent, LIMIT, Mode, Profile},
     platform::files::{CheckedFile, FileError},
 };
 
@@ -23,7 +23,7 @@ fn syntax_does_not_activate_a_disabled_profile() {
         Profile::parse(auto.as_bytes()).unwrap().enabled_intent(),
         Ok(Intent::Auto)
     ));
-    let pin = auto.replace("\"auto\"", "\"pinned\"");
+    let pin = auto.replace("selection = \"auto\"", "selection = \"pinned\"");
     assert!(Profile::parse(pin.as_bytes()).is_err());
     let selected = format!("{pin}exit_id = 'n-Test_8'\n");
     assert!(
@@ -54,7 +54,9 @@ fn reject_schema_extensions_and_type_coercions() {
         EXAMPLE.replace("= 1", "= 2"),
         EXAMPLE.replace("strict", "relaxed"),
         EXAMPLE.replace("enabled", "unknown"),
-        EXAMPLE.replace("auto", "direct"),
+        EXAMPLE.replace("selection = \"auto\"", "selection = \"direct\""),
+        EXAMPLE.replace("mode = \"auto\"", "mode = \"direct\""),
+        EXAMPLE.replace("mode = \"auto\"", "mode = true"),
         EXAMPLE.replace("tailscale-mullvad", "other"),
         format!("{EXAMPLE}enabled = false\n"),
     ] {
@@ -160,4 +162,19 @@ fn dhcp_wiring_is_optional_and_bounded() {
     ] {
         assert!(parse(invalid).is_err());
     }
+}
+
+#[test]
+fn mode_is_automatic_unless_manual_is_requested() {
+    let mode = |text: &str| Profile::parse(text.as_bytes()).unwrap().mode;
+    assert_eq!(mode(EXAMPLE), Mode::Auto);
+    assert_eq!(mode(&EXAMPLE.replace("mode = \"auto\"\n", "")), Mode::Auto);
+    let manual = EXAMPLE.replace("mode = \"auto\"", "mode = \"manual\"");
+    assert_eq!(mode(&manual), Mode::Manual);
+    assert!(
+        Profile::parse(manual.as_bytes())
+            .unwrap()
+            .enabled_intent()
+            .is_err()
+    );
 }

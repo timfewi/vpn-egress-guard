@@ -176,6 +176,7 @@ fn dhcp() -> Links {
         router: "192.168.42.1".parse().unwrap(),
         user: 1000,
     });
+    links.transport.clear();
     links
 }
 
@@ -192,6 +193,22 @@ fn dhcp_grants_both_keys_in_one_batch() {
         3
     );
     assert_eq!(rules.matches("udp sport 68 udp dport 67").count(), 2);
+    assert_eq!(rules.matches("socket cgroupv2").count(), 4);
+    for (chain, device) in [("transport", "net0"), ("upstream", "tailscale0")] {
+        assert_eq!(rules.matches(&format!("jump {chain} ")).count(), 1);
+        assert!(rules.contains(&format!("output meta oifname \"{device}\" meta skuid 0 socket cgroupv2 level 1 \"vpntransport.slice\" jump {chain} comment \"guard-{chain}\"")));
+    }
+    for leaf in [
+        "transport ip daddr != { 0.0.0.0/8, 127.0.0.0/8, 224.0.0.0/3 } udp sport 41641 accept",
+        "upstream ip daddr 10.64.0.1 udp dport 53 accept",
+        "output meta oifname \"tailscale0\" meta oif @lease ip daddr 100.64.0.0/10 meta l4proto { tcp, udp } th dport != { 53, 853 } accept",
+        "output meta oifname \"tailscale0\" meta oif @lease ip6 daddr fd7a:115c:a1e0::/48 meta l4proto { tcp, udp } th dport != { 53, 853 } accept",
+    ] {
+        assert!(
+            rules.contains(&format!("add rule inet vpn_guard {leaf} comment ")),
+            "{leaf}"
+        );
+    }
     assert_eq!(
         grant_for(&links, 2, links.dhcp.as_ref().unwrap().router, 3000).unwrap(),
         format!(
@@ -215,11 +232,12 @@ fn dhcp_kernel() {
         readback::{Identity, observe, observe_lease},
         render::grant_for,
     };
-    let links = dhcp();
+    let mut links = dhcp();
+    links.bootstrap4 = "1.1.1.1".parse().unwrap();
     let rules = base(Some(&links))
         .unwrap()
-        .replace("vpntransport.slice", "system.slice")
-        .replace("vpnmanager.slice", "user.slice");
+        .replace("vpntransport.slice", "user.slice")
+        .replace("vpnmanager.slice", "system.slice");
     let lease = grant_for(&links, 2, links.dhcp.as_ref().unwrap().router, 3000).unwrap();
     let result = std::process::Command::new("unshare")
         .args([
@@ -241,6 +259,29 @@ fn dhcp_kernel() {
             nft -a -n -j list table inet vpn_guard
             echo ---
         }
+        # The tunnel socket reaches an exit and a local peer without a lease.
+        # Any other source port, multicast and an unleased mesh peer do not.
+        tunnel_socket() {
+            python3 -c '
+import socket
+def sends(source, address, port):
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.bind(("", source))
+        try:
+            s.sendto(b"probe", (address, port))
+        except PermissionError:
+            return False
+        return True
+assert sends(41641, "20.1.2.3", 51820)
+assert sends(41641, "192.168.42.9", 41641)
+assert not sends(41642, "20.1.2.3", 51820)
+assert not sends(41641, "224.0.0.9", 41641)
+assert not sends(41642, "100.64.7.7", 8443)
+'
+        }
+        mesh() {
+            python3 -c 'import socket; socket.socket(socket.AF_INET,socket.SOCK_DGRAM).sendto(b"probe",("100.64.7.7",8443))'
+        }
         permitted() {
             python3 -c 'import socket; socket.socket(socket.AF_INET,socket.SOCK_DGRAM).sendto(b"probe",("9.9.9.9",443))'
         }
@@ -259,12 +300,15 @@ for port in (53,443,853):
         nft -f - <<<"$1"
         snapshot
         denied
+        tunnel_socket
         nft -f - <<<"$2"
         snapshot
         denied
         ip addr add 100.64.1.3/32 dev tailscale0
         ip route add 9.9.9.9/32 dev tailscale0
+        ip route add 100.64.0.0/10 dev tailscale0
         permitted
+        mesh
         ip link delete tailscale0
         denied
         nft -f - <<<"$1"
@@ -293,8 +337,8 @@ for port in (53,443,853):
     );
     let out = String::from_utf8(result.stdout)
         .unwrap()
-        .replace("system.slice", "vpntransport.slice")
-        .replace("user.slice", "vpnmanager.slice");
+        .replace("user.slice", "vpntransport.slice")
+        .replace("system.slice", "vpnmanager.slice");
     let data: Vec<_> = out.split("---\n").map(str::as_bytes).collect();
     assert_eq!(data.len(), 13);
     for i in [0, 6, 9] {

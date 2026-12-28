@@ -4,9 +4,11 @@ mod listing;
 mod recovery;
 use crate::{
     domain::{
-        address::{ALLOW6, DENY4, DENY6},
+        address::{ALLOW6, DENY4, DENY6, MESH4, MESH6, UNADDRESSED4},
         lease::WRITE_BUDGET,
-        policy::{CONTROLLER, Flow, Link, Links, Principal, Rule, TUNNEL, Target, rules},
+        policy::{
+            CONTROLLER, Flow, Link, Links, Principal, Rule, TUNNEL, TUNNEL_PORT, Target, rules,
+        },
     },
     enforcement::worker::Entry,
     protocol::{unique_json, worker::FAILED},
@@ -124,6 +126,11 @@ fn accept(rule: Rule, dialect: Dialect, mut out: Vec<Value>) -> Vec<Value> {
             },
         ),
         Target::Exact(ip) => test(destination(), "==", json!(ip)),
+        Target::Mesh => {
+            let range = if rule.v6 { MESH6 } else { MESH4 };
+            test(destination(), "==", prefix(range));
+        }
+        Target::Host4 => test(destination(), "!=", prefixes(UNADDRESSED4)),
         Target::Neighbour => test(destination(), "==", prefixes(&["fe80::/10", "ff02::/16"])),
         Target::Global => {
             if rule.v6 {
@@ -150,6 +157,7 @@ fn accept(rule: Rule, dialect: Dialect, mut out: Vec<Value>) -> Vec<Value> {
         }
         Flow::Tcp(port) => test(field("tcp", "dport"), "==", json!(port)),
         Flow::Udp(port) => test(field("udp", "dport"), "==", json!(port)),
+        Flow::TunnelPort => test(field("udp", "sport"), "==", json!(TUNNEL_PORT)),
         Flow::SshReply => {
             test(field("tcp", "sport"), "==", json!(22));
             let (reply, established) = match dialect {
@@ -188,6 +196,9 @@ fn graph(links: Option<&Links>, dialect: Dialect) -> Result<Vec<Value>> {
     if grouped {
         rows.push(json!({"chain":{"family":"inet","table":TABLE,"name":"transport"}}));
     }
+    if grouped && links.is_some_and(|l| l.dhcp.is_some()) {
+        rows.push(json!({"chain":{"family":"inet","table":TABLE,"name":"upstream"}}));
+    }
     if grouped && links.is_some_and(|l| l.dhcp.is_none()) {
         rows.push(
             json!({"chain":{"family":"inet","table":TABLE,"name":"recovery_observe",
@@ -205,19 +216,22 @@ fn graph(links: Option<&Links>, dialect: Dialect) -> Result<Vec<Value>> {
     if grouped && links.dhcp.is_none() {
         rows.extend(links.handshakes().map(recovery::declaration));
     }
-    let mut children = Vec::new();
+    let mut children: Vec<(&str, Vec<Value>)> = Vec::new();
     for (i, rule) in rules(links).into_iter().enumerate() {
         let label = format!("guard-{i}");
-        if grouped && rule.who == Principal::Transport && rule.link == Link::Physical {
-            if rule.leased || !matches!(rule.target, Target::Exact(_)) {
+        if grouped && let Some(service) = rule.dispatch() {
+            if rule.leased {
                 return Err(FAILED);
             }
-            if children.is_empty() {
-                let mut jump = identity(rule, dialect, links);
-                jump.push(json!({"jump":{"target":"transport"}}));
-                rows.push(row("output", "guard-transport", jump));
+            let leaf = row(service, &label, accept(rule, dialect, vec![]));
+            if let Some((_, leaves)) = children.iter_mut().find(|(name, _)| *name == service) {
+                leaves.push(leaf);
+                continue;
             }
-            children.push(row("transport", &label, accept(rule, dialect, vec![])));
+            let mut jump = identity(rule, dialect, links);
+            jump.push(json!({"jump":{"target":service}}));
+            rows.push(row("output", &format!("guard-{service}"), jump));
+            children.push((service, vec![leaf]));
         } else {
             rows.push(row(
                 "output",
@@ -229,7 +243,7 @@ fn graph(links: Option<&Links>, dialect: Dialect) -> Result<Vec<Value>> {
     if grouped && links.dhcp.is_none() {
         rows.extend(links.handshakes().map(recovery::reply));
     }
-    rows.extend(children);
+    rows.extend(children.into_iter().flat_map(|(_, leaves)| leaves));
     if grouped && links.dhcp.is_none() {
         rows.extend(links.handshakes().map(recovery::listener));
     }

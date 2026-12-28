@@ -47,7 +47,7 @@ The separate [adapter suite](../qualification/README.md#offline-assertions-and-p
 exercises the lab's own readback, identity, clock and paired-capture checks
 without launching a guest or invoking network tools. The recovery suite also
 uses synthetic evidence to check recovery and timing assertions. Neither suite
-is part of the 24 Rust suites or their 141 passes per build. A consistent sanitized replay
+is part of the 24 Rust suites or their 151 passes per build. A consistent sanitized replay
 is **not** an operational report. No offline test satisfies a lab or hardware
 case. During the isolated lab keep the two original JSON observations, numeric
 listing, identity samples, event continuity and both clocks with each phase.

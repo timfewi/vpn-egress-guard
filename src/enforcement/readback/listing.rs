@@ -207,7 +207,7 @@ pub(super) fn verify(bytes: &[u8], view: &View, first: Option<Entry>) -> Result<
                 &mut lines,
                 "type filter hook input priority 10; policy accept;",
             )?;
-        } else if name != "transport" {
+        } else if !matches!(name, "transport" | "upstream") {
             expect(
                 &mut lines,
                 &format!("type filter hook {name} priority 10; policy drop;"),

@@ -5,12 +5,10 @@ use crate::{
         machine::{Epoch, Machine, State},
         profile::Intent,
     },
-    platform::status,
     provider::catalog::{self, Action, Exit, Local},
 };
 use std::{
     future::Future,
-    path::Path,
     sync::{Arc, Mutex},
 };
 use tokio::sync::{mpsc, watch};
@@ -197,12 +195,10 @@ impl<A: Local> Local for Interruptible<'_, A> {
 }
 
 /// Invoked only after authenticating the worker's initial closed receipt.
-/// Neither an interrupted lock nor an old hint may cause autonomous selection.
-pub fn restart<S: Eq>(epoch: Epoch, hint: &Path) -> Result<Machine<S>> {
+pub fn session<S: Eq>(epoch: Epoch) -> Result<Machine<S>> {
     let mut machine = Machine::with_session(epoch.session);
     if !machine.confirm_close(epoch, true) {
         return Err(CLOSED);
     }
-    status::forget(hint)?;
     Ok(machine)
 }

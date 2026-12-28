@@ -4,8 +4,10 @@ One qualified host namespace with static uplink `uplink0`, TUN `tailscale0`
 and loopback. Reserve the service accounts in the host module. Grant neither
 raw sockets nor packet marks to ordinary users. No competing firewall, VRF,
 UID rules, forwarded traffic, split defaults, accepted subnet routes, alternate
-links, untrusted local proxy, alternate NSS service or early networking. No
-DHCP. Reject an unqualified topology rather than adding broad exceptions.
+links, untrusted local proxy, alternate NSS service or early networking. The
+experimental profile replaces the uplink rows as described in
+[DHCP additions](#dhcp-additions). Reject an unqualified topology rather than
+adding broad exceptions.
 
 ## Output inventory
 
@@ -45,6 +47,27 @@ an independent console. The guard does not configure inbound authentication.
 | Approved SSH response (connected or witnessed handshake) / approved transport bootstrap | yes | yes |
 | Arbitrary SSH peer, generic reply, forwarding | no | no |
 
+## DHCP additions
+
+The [DHCP profile](profile.md#experimental-dhcp-wiring) uses the reviewed interface
+in place of `uplink0`, omits both SSH rows and the fixed transport list, and
+adds these rows:
+
+| Socket identity | Exact scope | Protocol | Lifetime and reason |
+| --- | --- | --- | --- |
+| Root Tailscale service in `vpntransport.slice` | physical link, any IPv4 host (not `0.0.0.0/8`, `127.0.0.0/8` or `224.0.0.0/3`) | UDP **source** 41641 | Base, WireGuard to exits on any port, STUN and direct peers, also on the local network. |
+| Same tunnel service | physical link to public IPv4 unicast only | TCP 443 | Base, control and relays. |
+| Same tunnel service | tailscale0 to `10.64.0.1` and `fc00:bbbb:bbbb:bb01::1` | UDP/TCP destination 53 | Base, provider DNS inside the tunnel. |
+| Ordinary local processes | tailscale0 to `100.64.0.0/10` and `fd7a:115c:a1e0::/48` | TCP/UDP except destination 53, 853 | Lease, devices in the same tailnet. Restrict them with the tailnet ACL. |
+| Ordinary local processes | lo to the same two ranges | TCP/UDP except destination 53, 853 | Base, the device's own tailnet address. The kernel delivers it locally. |
+| NetworkManager in `vpnmanager.slice` | physical link to broadcast and the router | UDP 68 to 67 | Base, address renewal. |
+| One reviewed local user | physical link to the router | TCP 80, 443, 8080 | Separate timed key, router administration. |
+
+The module requires `services.tailscale.port = 41641`. Only a root process in the
+tunnel slice passes the source port rule. Applications never gain direct LAN
+or Internet access. ICMP, and therefore ping, stays blocked. The tunnel
+service has no physical IPv6 path.
+
 ## Listener evidence, not an inbound permission
 
 With valid wiring only, a separate filter chain `recovery_observe` at input
@@ -81,7 +104,11 @@ a non-DNS service on a bootstrap-only address gets no
 exception. Forwarding still has no rules. `goto`, a second entry, changing the
 guard or moving any leaf out of the chain invalidates the entire observation.
 
-There are 20 output rules (including the jump), two input rules and at most
+The DHCP graph adds a second entry, `jump upstream`, for the tunnel service's
+provider DNS on `tailscale0`. The same rules apply to that chain. It keeps the
+whole DHCP graph at four socket selectors.
+
+The static graph has 20 output rules (including the jump), two input rules and at most
 196 leaves, with five socket selectors in all. At most 39 address characters, five port digits,
 three label digits and 20 handle digits suffice. Budget 128 bytes per batch
 leaf (longest is 127 including newline), 160 per numeric text leaf and 512
@@ -111,7 +138,10 @@ addresses, even though only one nameserver may be configured. This is a
 local lookup, not a packet. Compare immutable samples before and after probes
 and independently at the writer. Subscribe to link, address, route and rule
 changes before sampling. Reject interruptions, loss, malformed events and
-changes, even if a later sample looks identical. An unprivileged kernel that
+every link, rule or default route change, even if a later sample looks
+identical. Validate address messages and routes with a longer prefix but do not
+close for them: a DHCP renewal and a new peer route are routine, a lease only
+opens `tailscale0`, and each check samples the complete path again. An unprivileged kernel that
 will not report the requested routes is unsupported, not a reason to grant
 the verifier network administration capability.
 
@@ -137,7 +167,8 @@ Neither a process exit code nor a hash of the first image is sufficient.
 ordered JSON matches, independently of `enforcement/render.rs`. It compares
 names, families, drop chains at priority 10, timeout set, every expression,
 label and verdict. JSON declarations precede rules grouped in chain order:
-output, forward, then transport and recovery_observe when wired. There is no
+output, forward, then transport and recovery_observe when wired, or transport
+and upstream in the DHCP graph. There is no
 implicit output accept or forward exception.
 No wiring means the same drop chains and set but **zero** rules. Base installation
 requires an empty or absent lease element list. No identified baseline means no grant.

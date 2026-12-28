@@ -1,5 +1,5 @@
 //! Finite exception inventory. Packets that match no complete row are denied.
-use crate::domain::address::{contains, unicast};
+use crate::domain::address::{MESH4, MESH6, UNADDRESSED4, contains, unicast};
 use serde::Deserialize;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
@@ -9,6 +9,8 @@ pub const OBSERVER: u32 = 39803;
 pub const OPERATOR: u32 = 39804;
 pub const TUNNEL: &str = "tailscale0";
 pub const UPLINK: &str = "uplink0";
+/// The fixed socket of the tunnel service for WireGuard, STUN and discovery.
+pub const TUNNEL_PORT: u16 = 41641;
 pub const DNS4: Ipv4Addr = Ipv4Addr::new(100, 100, 100, 100);
 pub const DNS6: Ipv6Addr = Ipv6Addr::new(0xfd7a, 0x115c, 0xa1e0, 0, 0, 0, 0, 0x53);
 
@@ -87,14 +89,22 @@ impl Links {
 
     pub fn valid(&self) -> bool {
         self.dhcp.as_ref().is_none_or(DhcpProfile::valid)
-            && contains("100.64.0.0/10", self.recovery4.into())
+            && contains(MESH4, self.recovery4.into())
             && self.recovery4 != DNS4
-            && contains("fd7a:115c:a1e0::/48", self.recovery6.into())
+            && contains(MESH6, self.recovery6.into())
             && self.recovery6 != DNS6
             && unicast(self.bootstrap4.into())
             && unicast(self.bootstrap6.into())
-            && (1..=64).contains(&self.transport.len())
-            && self.transport.iter().copied().all(unicast)
+            && self.reviewed_transport()
+    }
+
+    /// A roaming device meets exits, relays and peers that no fixed list can
+    /// name. Reject a list there instead of ignoring it.
+    fn reviewed_transport(&self) -> bool {
+        if self.dhcp.is_some() {
+            return self.transport.is_empty();
+        }
+        (1..=64).contains(&self.transport.len()) && self.transport.iter().copied().all(unicast)
     }
 }
 
@@ -117,6 +127,8 @@ pub enum Link {
 pub enum Target {
     Loopback,
     Global,
+    Mesh,
+    Host4,
     Neighbour,
     Exact(IpAddr),
 }
@@ -124,6 +136,7 @@ pub enum Target {
 pub enum Flow {
     Tcp(u16),
     Udp(u16),
+    TunnelPort,
     SshReply,
     Dhcp,
     NeighbourDiscovery,
@@ -161,6 +174,9 @@ pub fn rules(links: &Links) -> Vec<Rule> {
             for addr in [Ipv4Addr::BROADCAST, dhcp.router] {
                 allow(Manager, Physical, Exact(addr.into()), Dhcp, false);
             }
+            // Encrypted tunnel traffic also reaches peers on the local network.
+            allow(Transport, Physical, Host4, TunnelPort, false);
+            allow(Transport, Physical, Global, Tcp(443), false);
             for port in [80, 443, 8080] {
                 allow(
                     Router(dhcp.user),
@@ -206,12 +222,17 @@ pub fn rules(links: &Links) -> Vec<Rule> {
             allow(Any, Tunnel, resolver, protocol, true);
         }
         for &peer in links.transport.iter().filter(|ip| ip.is_ipv6() == v6) {
-            for protocol in [Tcp(443), Udp(3478), Udp(41641)] {
+            for protocol in [Tcp(443), Udp(3478), Udp(TUNNEL_PORT)] {
                 allow(Transport, Physical, Exact(peer), protocol, false);
             }
         }
         allow(Verifier, Tunnel, Global, Tcp(443), false);
         allow(Any, Tunnel, Global, Data, true);
+        if links.dhcp.is_some() {
+            allow(Any, Tunnel, Mesh, Data, true);
+            // The kernel delivers the device's own tailnet address locally.
+            allow(Any, Local, Mesh, Data, false);
+        }
     }
     list
 }
@@ -235,6 +256,16 @@ pub struct Packet {
     pub established: bool,
 }
 impl Rule {
+    /// Resolving a cgroup is slow for every listed rule. All rules of the
+    /// tunnel service on one link share a single entry with that selector.
+    pub fn dispatch(&self) -> Option<&'static str> {
+        match (self.who, self.link) {
+            (Principal::Transport, Link::Physical) => Some("transport"),
+            (Principal::Transport, Link::Tunnel) => Some("upstream"),
+            _ => None,
+        }
+    }
+
     pub fn permits(&self, p: &Packet, grant: bool) -> bool {
         if p.forwarded
             || self.link != p.link
@@ -247,6 +278,8 @@ impl Rule {
         let scope = match self.target {
             Target::Loopback => p.destination.is_loopback(),
             Target::Global => unicast(p.destination),
+            Target::Mesh => contains(MESH4, p.destination) || contains(MESH6, p.destination),
+            Target::Host4 => !UNADDRESSED4.iter().any(|n| contains(n, p.destination)),
             Target::Exact(ip) => ip == p.destination,
             Target::Neighbour => {
                 contains("fe80::/10", p.destination) || contains("ff02::/16", p.destination)
@@ -255,6 +288,7 @@ impl Rule {
         let service = match self.flow {
             Flow::Tcp(port) => p.protocol == Transport::Tcp && p.destination_port == port,
             Flow::Udp(port) => p.protocol == Transport::Udp && p.destination_port == port,
+            Flow::TunnelPort => p.protocol == Transport::Udp && p.source_port == TUNNEL_PORT,
             Flow::Dhcp => {
                 p.protocol == Transport::Udp && p.source_port == 68 && p.destination_port == 67
             }

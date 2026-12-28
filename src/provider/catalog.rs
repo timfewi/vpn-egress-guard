@@ -306,6 +306,22 @@ pub async fn apply_if(
     Ok(())
 }
 
+/// The next eligible exit after the current one. Relay names sort by place,
+/// so the neighbours of an exit usually share its location.
+pub async fn successor(api: &impl Local) -> Result<Exit, &'static str> {
+    let Report {
+        offers: Offers(mut exits),
+        active,
+        ..
+    } = report(api).await?;
+    if exits.is_empty() {
+        return Err(UNAVAILABLE);
+    }
+    let current = active.and_then(|Object(a)| exits.iter().position(|e| e.id == a.stable));
+    let next = current.map_or(0, |index| index + 1) % exits.len();
+    Ok(exits.swap_remove(next))
+}
+
 #[derive(Default)]
 pub struct Catalog {
     issued: u32,

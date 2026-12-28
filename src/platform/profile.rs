@@ -1,7 +1,7 @@
 use crate::{
     domain::{
         identity::Stamp,
-        profile::{Intent, LIMIT, Profile},
+        profile::{Intent, LIMIT, Mode, Profile},
     },
     platform::files,
 };
@@ -10,6 +10,7 @@ const PATH: &[&str] = &["etc", "vpn-egress-guard", "profile.toml"];
 #[derive(Clone, PartialEq, Eq)]
 pub struct RuntimeProfile {
     pub dhcp: Option<crate::domain::policy::DhcpProfile>,
+    pub mode: Mode,
     intent: Intent,
     stamp: Stamp,
 }
@@ -22,6 +23,7 @@ impl RuntimeProfile {
         Ok(Self {
             intent,
             stamp,
+            mode: profile.mode,
             dhcp: profile.dhcp,
         })
     }

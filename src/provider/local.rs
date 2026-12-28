@@ -17,7 +17,7 @@ const BUDGET: Duration = Duration::from_millis(750);
 pub(crate) struct SystemApi;
 impl Local for SystemApi {
     fn supports(&self, version: &str) -> bool {
-        version == "1.106.5"
+        matches!(version, "1.106.5" | "1.106.6")
     }
     async fn exchange(&self, action: Action) -> Result<Vec<u8>, &'static str> {
         timeout(BUDGET, async {

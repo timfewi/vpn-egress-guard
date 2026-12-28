@@ -1,7 +1,7 @@
 //! Inert single-batch descriptions. Rendering does not authorize or apply changes.
-use crate::domain::address::{ALLOW6, DENY4, DENY6};
+use crate::domain::address::{ALLOW6, DENY4, DENY6, MESH4, MESH6, UNADDRESSED4};
 use crate::domain::policy::{
-    CONTROLLER, Flow, Handshake, Link, Links, Principal, Rule, TUNNEL, Target, rules,
+    CONTROLLER, Flow, Handshake, Link, Links, Principal, Rule, TUNNEL, TUNNEL_PORT, Target, rules,
 };
 use std::fmt::Write;
 
@@ -44,6 +44,8 @@ fn service(row: Rule) -> String {
     match row.target {
         Target::Loopback => text.push_str(if row.v6 { "::1" } else { "127.0.0.0/8" }),
         Target::Exact(ip) => write!(text, "{ip}").unwrap(),
+        Target::Mesh => text.push_str(if row.v6 { MESH6 } else { MESH4 }),
+        Target::Host4 => write!(text, "!= {{ {} }}", UNADDRESSED4.join(", ")).unwrap(),
         Target::Neighbour => text.push_str("{ fe80::/10, ff02::/16 }"),
         Target::Global => {
             let denied = if row.v6 {
@@ -65,6 +67,7 @@ fn service(row: Rule) -> String {
         Flow::Dhcp => text.push_str(" udp sport 68 udp dport 67"),
         Flow::Tcp(port) => write!(text, " tcp dport {port}").unwrap(),
         Flow::Udp(port) => write!(text, " udp dport {port}").unwrap(),
+        Flow::TunnelPort => write!(text, " udp sport {TUNNEL_PORT}").unwrap(),
         Flow::SshReply => text.push_str(" tcp sport 22 ct direction reply ct state established"),
         Flow::NeighbourDiscovery => {
             text.push_str(" ip6 hoplimit 255 icmpv6 type { 135, 136 } icmpv6 code 0")
@@ -106,19 +109,19 @@ pub fn base(links: Option<&Links>) -> Result<String, &'static str> {
         if links.dhcp.is_some() {
             batch.push_str("add set inet vpn_guard router { type ipv4_addr; flags timeout; }\n");
         }
-        let mut dispatched = false;
+        let mut dispatched = Vec::new();
         for (i, row) in rules(links).into_iter().enumerate() {
-            let chain = if row.who == Principal::Transport && row.link == Link::Physical {
+            let chain = if let Some(service) = row.dispatch() {
                 // Only these rows have an identical, unleased entry guard.
-                if row.leased || !matches!(row.target, Target::Exact(_)) {
+                if row.leased {
                     return Err("invalid transport rule");
                 }
-                if !dispatched {
-                    batch.push_str("add chain inet vpn_guard transport\n");
-                    writeln!(batch, "add rule inet vpn_guard output {} jump transport comment \"guard-transport\"", identity(row, links)).unwrap();
-                    dispatched = true;
+                if !dispatched.contains(&service) {
+                    writeln!(batch, "add chain inet vpn_guard {service}").unwrap();
+                    writeln!(batch, "add rule inet vpn_guard output {} jump {service} comment \"guard-{service}\"", identity(row, links)).unwrap();
+                    dispatched.push(service);
                 }
-                String::from("transport")
+                service.to_owned()
             } else {
                 format!("output {}", identity(row, links))
             };

@@ -70,3 +70,13 @@ imports in CI. Then address these gaps in order:
   disposable host tests, validate evidence offline and rehearse rollback
   before considering activation. Unit tests cannot establish packet behavior,
   actual timer bounds, recovery reachability or provider compatibility.
+
+## Amendment: automatic mode
+
+The first split discarded every saved choice at startup, so each restart,
+network change or worker fault needed an operator command. The profile's `mode`
+now decides. `auto` repeats a permitted choice, but unlike the imported behavior
+in step 4 it runs only after a confirmed closure, a lock is recorded durably
+instead of deleted, and an unreadable record stays locked. The worker is
+unchanged: it still ends its session on any doubt and trusts no saved state.
+`manual` keeps the previous behavior.

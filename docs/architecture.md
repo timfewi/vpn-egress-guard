@@ -34,7 +34,7 @@ names identify the former sibling modules.
 | `files`, profile loader, `process`, `routes`, `watch`, `wire`, clock, socket authentication, status storage | [platform](../src/platform/mod.rs) | domain and protocol. Two separate sockets, checked descriptors and bounded process I/O. |
 | `catalog`, `local`, `probe`, `tls`, `provider` | [provider](../src/provider/mod.rs) | lower three. Owns provider I/O and paired observations, never a firewall handle. |
 | `worker`, `nft`, `render`, privileged half of `writer_service` | [enforcement](../src/enforcement/mod.rs) | lower three. Only its private service can connect the generic writer to Linux. |
-| `daemon`, controller half of `writer_service` | [controller](../src/controller/mod.rs) | lower three and provider. `commands` accepts calls, `verification` owns probes, `worker_client` speaks typed private messages. |
+| `daemon`, controller half of `writer_service` | [controller](../src/controller/mod.rs) | lower three and provider. `commands` accepts calls, `goal` holds what auto mode reopens, `verification` owns probes, `worker_client` speaks typed private messages. |
 | `cli`, offline helpers and status reader | [client](../src/client/mod.rs) | lower three. No private socket, privileged adapter or provider. |
 
 The public test surface includes data, pure renderers and traits for synthetic
@@ -94,7 +94,7 @@ sequenceDiagram
     C->>W: new authenticated connection
     W->>K: reset, compare, issue new session only if closed
     W-->>C: generation zero, no restored grant
-    C->>C: forget durable hint before dispatch or fail startup
+    C->>C: auto: repeat permitted choice unless locked, manual: forget it or fail startup
 ```
 
 ## Decision path
@@ -106,7 +106,8 @@ sequenceDiagram
 2. Authenticate one bounded, deadline-limited request per connection. v1 uses
    a big-endian four-byte length and 1 to 65536 bytes of JSON. Bind permission
    to peer lifetime and operation. Status is read-only. Distinguish list, select,
-   verify and lock. Reject everything else. Persist at most selection intent.
+   verify and lock. Reject everything else. Persist at most selection intent
+   or a lock.
 3. Invalidate the prior generation. Require a close acknowledgement **before**
    changing preferences, exit, routes or DNS. Resolve automatic or pinned intent
    against current eligible stable identities and read back preferences.
@@ -140,7 +141,7 @@ sequenceDiagram
   A late acknowledgement never resets time.
 * Any mismatch, lock, loss of a route event stream, wake or restart invalidates
   in-flight evidence and requests closure. Only confirmed closure yields
-  `locked`. On loss of the base policy do not infer safety from a timer.
+  `locked`. Auto mode then starts a complete new check, except after a lock. On loss of the base policy do not infer safety from a timer.
 
 ## Review boundaries after integration
 

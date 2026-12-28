@@ -46,6 +46,7 @@ let
       enabled = true
       provider = "tailscale-mullvad"
       policy = "strict"
+      mode = "manual"
       selection = "auto"
     '';
     resolver = "nameserver 100.100.100.100\n";

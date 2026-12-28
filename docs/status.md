@@ -43,19 +43,35 @@ causes renewal. Periodic verification runs independently of queries.
 
 ## State and recovery
 
-Every startup invalidates the export, authenticates a fresh worker session,
-requires a verified close and durably removes any old choice before dispatch.
-Even a valid hint is **never replayed**. A new operator action is necessary. `verify` with no active selection uses the
-administrator's profile choice. An auto profile permits operator selection of
+Every startup invalidates the export, authenticates a fresh worker session and
+requires a verified close before dispatch. The profile's
+[mode](profile.md#automatic-and-manual-mode) decides what happens next:
+
+| Event | Auto (default) | Manual |
+| --- | --- | --- |
+| Start or restart | Repeat the operator's last selection if the profile permits it, otherwise use the profile's choice | Discard any saved choice and wait |
+| Link, rule or default route changed | Close, then check again after 500 ms | Close and wait |
+| Check failed, worker session lost | Close, then retry every three seconds | Close and wait |
+| Three failed checks in a row | Move an automatic selection to the next eligible exit. Never replace a pin | Wait |
+| `lock` | Stay locked, also after a restart, until `select` or `verify` | Stay locked until `select` or `verify` |
+
+Repeating a choice restores **no** grant. Each attempt needs a confirmed closure
+and complete fresh evidence. `verify` with no active selection repeats the
+current choice. After a lock or in manual mode it uses the administrator's
+profile choice. An auto profile permits operator selection of
 an eligible pin. A pinned profile cannot be overridden. Changing a selection
 requires closure before preference changes and complete fresh verification.
-`lock` cancels outstanding reads, closes the grant and clears the saved choice.
-A failed removal is reported separately. Inspect storage before restarting.
-Only versioned auto or pinned intent lives in `/var/lib/vpn-egress-guard/intent.json`
-(0600 inside a 0700 directory). Never save grants, tickets, evidence or handles.
-A failed unlink or directory sync cannot produce a successful lock. If removal
-still fails on restart, dispatch cannot start. A crash before receiving the lock
-reply is not proof of closure. Recheck from the console. After a successful
+
+Only a versioned auto, pinned or locked choice lives in
+`/var/lib/vpn-egress-guard/intent.json` (0600 inside a 0700 directory). Never save
+grants, tickets, evidence or handles. In auto mode a missing file means that
+nobody chose yet and an unreadable or unsafe one keeps the controller locked.
+`lock` cancels outstanding reads, closes the grant and records the lock (auto) or
+removes the choice (manual). A failed write, unlink or directory sync cannot
+produce a successful lock and is reported as `selection_removal_failed`. Inspect
+storage before restarting. If removal still fails on a manual restart, dispatch
+cannot start. A crash before receiving the lock reply is neither proof of
+closure nor of a recorded lock. Recheck from the console. After a successful
 lock, an earlier accepted connection, queued selection or late check cannot
 reopen the gate. Use a new connection and explicitly select or verify again. Missing, stale or invalid policy is a
 failure. Reload through a guarded restart. Shutdown and route-event loss

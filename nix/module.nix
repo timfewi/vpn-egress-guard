@@ -294,12 +294,17 @@ in
             && ts.interfaceName == "tailscale0"
             && ts.useRoutingFeatures == "client"
             && !ts.openFirewall
+            && ts.port == 41641
             && ts.authKeyFile == null
             && ts.extraSetFlags == flags
             && ts.extraUpFlags == [ ]
             && ts.extraDaemonFlags == [ ]
             && ts.relayServerPort == null
           ) "pre-provisioned Tailscale client required")
+          (check (builtins.elem ts.package.version [
+            "1.106.5"
+            "1.106.6"
+          ]) "unsupported Tailscale release")
           (check (
             ts.package == pkgs.tailscale
             && ssh.package == pkgs.openssh

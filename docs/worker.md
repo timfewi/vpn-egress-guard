@@ -77,7 +77,9 @@ service UID. The worker has no public control listener or HTTP duties.
 5. A missing table, lost event, failed acknowledgement, wrong token, replay,
    overdue write, changed base or peer death invalidates the session. Alarm
    without identifiers. Retry physical closure, never reuse the authority of a
-   failed connection. Recheck while idle. Stop the controller before the worker,
+   failed connection. The controller hangs up, connects again and continues with
+   a new session at generation zero, which exists only after a confirmed close.
+   If that fails, it exits and systemd restarts it. Recheck while idle. Stop the controller before the worker,
    then close with the guard after writer exit. No competing close can race an
    unreaped open. On worker loss the controller must return unknown. Only a
    still-intact base and kernel timer can bound residual access after both die.
@@ -105,7 +107,7 @@ This is fault detection, not a way to make suspend safe. Inhibit sleep.
 | LocalAPI GET or PATCH | 750 each. Only PATCH is non-interruptible by lock. A timeout does not prove that the provider rejected it. Remain closed and re-read on fresh explicit selection. |
 | Route helper / nft command | 450 / 150 each, plus 150 for kill and reap on failure. Three sequential nft reads cost up to 450, a write with all three up to 600 before cleanup. No successful receipt on timeout. |
 | Private frame / complete client exchange | 300 per send and initial worker request read, 2800 for a client round trip including queue and reply. A timeout abandons the stream, not the writer. |
-| Lock after admission | At most one outstanding exchange (2800) or PATCH (750), then one close exchange (2800). The 5600 budget excludes local scheduling, CPU and durable file operations. Never promise confirmed closure after a timeout. |
+| Lock after admission | At most one outstanding exchange (2800) or PATCH (750), then one close exchange (2800). The 5600 budget doubles if the worker ended its session and both need a new connection (2800 each). It excludes local scheduling, CPU and durable file operations. Never promise confirmed closure after a timeout. |
 | Verification | Target 3000 between starts, never overlap checks. Wake for inspection 20 ms before that target or at the earlier 500 ms idle audit. A slow check, audit or dispatch can still delay the next start. No status request starts one. |
 | TTL / write | Absolute maximum oldest start + 10000. Recompute just before submission, reserving 2000. Confirm strictly before 2000 elapses, respecting `network-policy.md` rounding bounds. |
 
@@ -204,8 +206,10 @@ milliseconds. These are injected delays, not performance or packet results.
   explicit close at 1150 and retry at 1170 never produce a closed receipt.
 * A full 16-call queue and indefinitely pending read yield to lock on the
   next poll even with ready change, tick and completion. A dropped Unix peer
-  cannot collect a later success. A stale hint after interrupted removal is
-  discarded on restart or blocks startup, never authorizes a PATCH.
+  cannot collect a later success. In manual mode a stale hint after interrupted
+  removal is discarded on restart or blocks startup, never authorizes a PATCH.
+  In auto mode a saved choice authorizes a PATCH only after confirmed closure.
+  A lock record or an unreadable file never does.
 * Previous start 100, next target 3100, idle audit due 3300. With no pending
   check the audit wakes at 3080 instead. Commands do not reset this deadline.
   The lead is a scheduling allowance, not a measured latency or extra TTL.

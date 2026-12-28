@@ -14,7 +14,7 @@ or physically and use the independent console. Do not remove the filter.
 | Authority and compatibility | [Source map](architecture.md#source-map), [behavior matrix](migration.md), [decision](decisions/0003-boundaries.md) | One package, seven module roots, three executables, v1 control and separate research view. Only the guard or worker may own the writer, never both. |
 | Closed policy | [Network contract](network-policy.md), `tests/readback.rs`, `tests/native_policy.rs` | Match the intended ordered predicates and same-handle socket levels across both representations. Timer and ND behavior need real packet confirmation. |
 | Recovery while closed | [Independent trials](../qualification/README.md#closed-ssh-trials), `tests/recovery_handshake.rs` | Require both the observed listener for new SYN-ACKs and the connected socket for ordinary replies. Neither proves permission for applications. |
-| Revocation | [Worker traces](worker.md), [commands](status.md), `tests/lifecycle.rs`, `tests/native_lease.rs` | Bind named timers to both numeric samples. Lock wins admission over normal work. Reap or fence helpers. No automatic replay, even after interrupted removal. Unknown is not locked. |
+| Revocation | [Worker traces](worker.md), [commands](status.md), `tests/lifecycle.rs`, `tests/native_lease.rs` | Bind named timers to both numeric samples. Lock wins admission over normal work. Reap or fence helpers. Auto mode repeats a choice only after confirmed closure and with fresh evidence. A lock outlives a restart. Unknown is not locked. |
 | Effective path | [Provider](provider.md), [privacy](privacy.md), `tests/path_evidence.rs`, `tests/native_routes.rs` | Compare complete dual-stack rules and tables, effective UID paths, resolver and exit identity around observations. One static namespace only. |
 | Installation and qualification | [Exact staging](installation.md), [packet lab](../qualification/README.md), [evidence gate](qualification.md) | Verify opt bytes through unit projection and installed state. Keep Cargo development, lab wiring and real host approvals separate. |
 
@@ -30,7 +30,7 @@ git rev-parse HEAD 'HEAD^{tree}'
 nix develop --no-update-lock-file --command bash ci/check.sh
 ```
 
-Require clean status, 24 matching integration suites and 141 named passes per
+Require clean status, 24 matching integration suites and 151 named passes per
 runner, no skips, the offline examples, and a checked unsigned archive. Stop
 on any mismatch. After preparation, to repeat individual checks **offline**
 enter `nix develop --offline --no-update-lock-file` and run:
@@ -152,8 +152,8 @@ vpnctl --json status
    credentials, resolver, bootstrap, links and profile with their review hashes.
    Missing or untested fallback means **no upgrade**.
 2. Request `vpnctl lock` as the operator. Require `ok`, fresh `locked`, the
-   correct empty-lease readback, absence of `/var/lib/vpn-egress-guard/intent.json`
-   and packet confirmation. An interrupted or failed lock is not success.
+   correct empty-lease readback, a lock record in `/var/lib/vpn-egress-guard/intent.json`
+   (no file in manual mode) and packet confirmation. An interrupted or failed lock is not success.
    Maintain external isolation. Stop socket activation and the controller,
    then the worker and its children, confirming exclusive writer release
    before final guard closure. Never race a pending writer, break the fence,
@@ -166,6 +166,8 @@ vpnctl --json status
    Never mix generations or restore intent, leases, status, tickets or evidence.
 4. Confirm new session, custody, closed ordering, empty lease, no stale choice,
    new and existing recovery paths, denial controls and exact prior hashes.
+   In auto mode the lock record keeps the replacement closed. Never delete it
+   to start a trial, because a missing record selects automatically.
    Rehearse on actual media, not just a standby VM. Remain closed until a new
    explicit operator choice or verification is authorized. Requalify before
    normal traffic. Escalate unresolved uncertainty privately and stay isolated.

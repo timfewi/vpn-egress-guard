@@ -11,6 +11,7 @@ validation as proof of ownership. Use bounded UTF-8 TOML (16 KiB maximum).
 | `enabled` | boolean, `false` in the shipped example |
 | `provider` | `"tailscale-mullvad"` |
 | `policy` | `"strict"` |
+| `mode` | optional, `"auto"` (default) or `"manual"` |
 | `selection` | `"auto"` or `"pinned"` |
 | `exit_id` | only and always for pinned selection. 1 to 64 ASCII characters starting with a letter or digit, then letters, digits, `_` or `-` |
 
@@ -35,6 +36,21 @@ failure, **not** a request to remove the filter. Replace while closed and restar
 through guarded ordering. Never reuse the previous profile's evidence. Keep
 the module disabled until host qualification and independent recovery exist.
 
+## Automatic and manual mode
+
+`mode` decides whether the controller acts without a command. It is separate
+from `selection`, which decides the exit. Neither weakens a check.
+
+* **`auto`** selects and verifies after every start, repeats an operator's last
+  selection, checks again right after a network change and retries failures.
+  After three failed checks in a row an automatic selection moves to the next
+  eligible exit in name order. This also happens on a network without Internet
+  access. `vpnctl select auto` returns to Tailscale's suggestion. A pin never
+  moves. `vpnctl lock` holds until the next `select` or `verify`.
+* **`manual`** discards the saved choice at startup and waits for `vpnctl select`
+  or `vpnctl verify` after every start, change and failure. Choose it if
+  unattended contact with the [verification services](privacy.md) is unwanted.
+
 ## Experimental DHCP wiring
 
 Choose the profile by network configuration. The default uses static addressing.
@@ -57,5 +73,7 @@ and a local user ID from 1000 through 59999 outside 39801–39804. This ID
 only permits router web traffic. It confers no control socket access.
 The worker checks the profile against its credential before granting access.
 The original recovery fields remain required in the links schema but create
-no SSH exceptions in DHCP mode. Keep real inputs outside the repository.
+no SSH exceptions in DHCP mode. `transport` must be an empty list. A roaming
+device meets exits, relays and peers that no fixed list can name, so the
+[DHCP rules](network-policy.md#dhcp-additions) bind the tunnel service's port instead. Keep real inputs outside the repository.
 See [installation and limits](installation.md#experimental-dhcp-evaluation).

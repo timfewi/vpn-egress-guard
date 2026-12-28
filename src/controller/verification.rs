@@ -1,18 +1,17 @@
 //! Probe lifecycle. Only read-only verification can be aborted.
 use crate::{
-    controller::{Controller, INTENT, Result, Sample, UNAVAILABLE, commands::Call},
+    controller::{Controller, Result, Sample, UNAVAILABLE, commands::Call},
     domain::{
         lease,
         machine::{Decision, Ticket},
     },
-    platform::{clock::boottime, status},
+    platform::clock::boottime,
     protocol::{
-        control::{Code, Operation, Response},
+        control::{Code, Response},
         worker::{FAILED, Proof},
     },
     provider::{self, Facts, local::SystemApi, probe::Https},
 };
-use std::path::Path;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 pub(super) struct Check {
@@ -131,12 +130,6 @@ impl Controller {
             self.machine
                 .confirm_grant(proof.ticket, Some(until), boottime())
                 .map_err(|_| FAILED)?;
-            if call.as_ref().is_some_and(|c| {
-                c.command.operation() == Operation::Select
-                    || c.command.operation() == Operation::Verify
-            }) {
-                status::save(Path::new(INTENT), self.intent.as_ref().ok_or(FAILED)?)?;
-            }
             if self.interlock.pending()
                 || !self.current()
                 || self.monitor.stamp()? != after.path.events
@@ -156,11 +149,19 @@ impl Controller {
         }
         .await;
         if result.is_err() {
+            if let Some(goal) = &mut self.goal {
+                goal.reject();
+            }
             self.recover().await?;
             if let Some(call) = call {
                 call.refuse(Code::VerificationFailed);
             }
-        } else if let Some(call) = call {
+            return Ok(());
+        }
+        if let Some(goal) = &mut self.goal {
+            goal.verified();
+        }
+        if let Some(call) = call {
             call.answer(Response::Ok {});
         }
         Ok(())

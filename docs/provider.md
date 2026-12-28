@@ -13,7 +13,7 @@ closed. There is no raw API forwarding.
 
 ## Identity and intent
 
-* Require Running and **1.106.5** from the installed LocalAPI, including
+* Require Running and **1.106.5** or **1.106.6** from the installed LocalAPI, including
   during selection. The codec also covers the historical 1.102.3, 1.104.4
   through 1.104.6 and 1.106.5 through 1.106.7 fixtures. Reject suffixes,
   prereleases and unknown patches. Compare the actual pinned response before
@@ -28,7 +28,11 @@ closed. There is no raw API forwarding.
   clear explicit exit IP, disallow LAN access and require managed DNS. A
   successful PATCH is insufficient. Read preferences back separately. Never
   silently substitute another peer for a pin. Automatic selection can choose
-  an ineligible peer, which cannot receive a grant.
+  an ineligible peer, which cannot receive a grant. In
+  [auto mode](profile.md#automatic-and-manual-mode) an automatic selection that fails three
+  checks in a row moves to the next eligible exit in name order, after a
+  confirmed closure. Repeat a request only if Tailscale's current preferences
+  no longer match the wanted exit.
 * With `AutoExitNode` set to `any`, an empty `ExitNodeID` or `auto:any`
   can acknowledge a pending selection. Both leave the guard closed. A
   resolved ID must belong to the eligible catalog and stay unchanged from

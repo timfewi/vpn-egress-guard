@@ -15,6 +15,7 @@ use crate::{
 use rustix::process::geteuid;
 use std::time::Duration;
 use tokio::{
+    io::AsyncWriteExt,
     net::UnixStream,
     time::{Instant, timeout_at},
 };
@@ -60,6 +61,14 @@ impl Client {
         })
         .await
         .map_err(|_| FAILED)?
+    }
+    /// Hang up before connecting. The worker serves one session at a time.
+    pub async fn renew(&mut self) -> Result<Epoch, &'static str> {
+        self.valid = false;
+        let _ = self.socket.shutdown().await;
+        let (next, epoch) = Self::connect().await?;
+        *self = next;
+        Ok(epoch)
     }
     pub async fn lost(&self) {
         let _ = wire::available(&self.socket).await;

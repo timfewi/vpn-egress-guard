@@ -1,6 +1,12 @@
 //! Conservative public unicast scope. A global address is not proof of a
-//! public route. The host policy also rejects subnet routes and mesh peers.
+//! public route. The host policy also rejects subnet routes. Mesh peers need
+//! their own rule.
 use std::net::IpAddr;
+
+pub const MESH4: &str = "100.64.0.0/10";
+pub const MESH6: &str = "fd7a:115c:a1e0::/48";
+/// Never a single remote IPv4 host, on the local network or beyond it.
+pub const UNADDRESSED4: &[&str] = &["0.0.0.0/8", "127.0.0.0/8", "224.0.0.0/3"];
 
 pub const DENY4: &[&str] = &[
     "0.0.0.0/8",

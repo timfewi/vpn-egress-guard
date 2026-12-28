@@ -3,6 +3,7 @@ Description=Exclusive egress policy writer
 Requires=vpn-egress-guard-init.service
 After=vpn-egress-guard-init.service
 Before=vpn-egress-guard.service
+StartLimitIntervalSec=0
 
 [Service]
 Type=exec
@@ -32,6 +33,7 @@ KillMode=control-group
 TimeoutStopSec=12
 Restart=on-failure
 RestartSec=2
+RestartMode=direct
 
 [Install]
 WantedBy=multi-user.target
