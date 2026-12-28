@@ -56,3 +56,41 @@ check target and ten-second evidence window are not measurements. Before any
 deployment, set and approve a host-specific budget, measure steady state and
 failure paths with the exact artifacts in isolation, and reject over-budget
 or unverified configurations. See the [release gates](release.md).
+
+## Qualification worksheet (not results)
+
+For **each** fresh independent builder, time the locked optimized Bazel build
+including `//:release_bundle` from process start through successful exit. Use
+an empty private output base, no action results, prepared public source inputs
+and the same flags and job count. Record wall milliseconds, peak sampled RSS
+of the process tree and allocated output tree KiB, rounding up. Preserve the
+sampling cadence, CPU, kernel, memory, jobs, tool versions, cache state, disk
+accounting, test inventories and exact command privately. Do not substitute
+historical timings, cache hits or the Cargo package for either clean sample.
+
+Before testing on hardware, have the host and provider owners approve limits
+and request rates. With the exact installation, take two disjoint 3600 second
+windows at steady state with no foreground workload or manual refresh. Sample
+combined controller, worker and helper RSS at least once per second (at least
+3600 samples **per window**). Report the peak in KiB. Divide accumulated CPU
+seconds by wall seconds and multiply by 1000 for average millicores. Round
+positive fractional costs up. Count actual verifier HTTPS requests and DNS
+queries per hour separately from background tunnel traffic. Verify attribution
+with both application and packet observations. Retain the tunnel overhead,
+failed probes, bursts, timeouts, retries and failure-load runs separately.
+
+* `locked`: no authorized intent, no verifier contacts. Background maintenance
+  is not an excuse for a verifier request. Observe control and status reads.
+* `measured`: uninterrupted valid selection. Measure **all** recheck intervals
+  start to start and retain the maximum. At the 3000 ms target 1200 complete
+  rounds would issue 13200 HTTPS requests, including 7200 fresh challenges.
+  This is arithmetic, not an observed rate. The [evidence gate](qualification.md)
+  requires the target in this controlled sample, at least 1199 full rounds'
+  worth of requests and challenge lookups allowing for the sample boundary,
+  and actual costs within the pre-approved `budget` in both windows. DNS packet
+  count need not equal HTTPS count. Delayed starts, inability to count or lack
+  of provider consent block qualification, not an invitation to increase load.
+
+Both clean builder costs, these host observations, the approved budget and all
+fault, packet, clock, recovery and power measurements remain pending. A recheck
+miss and an expiry violation are different findings. Measure both independently.

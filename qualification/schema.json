@@ -1,0 +1,475 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "digest": {"type": "string", "pattern": "^(?!0{64})[0-9a-f]{64}$"},
+    "revision": {"type": "string", "pattern": "^(?!0{40})[0-9a-f]{40}$"},
+    "timestamp": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"},
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["revision", "tree", "target", "version", "locks"],
+      "properties": {
+        "revision": {"$ref": "#/$defs/revision"},
+        "tree": {"$ref": "#/$defs/revision"},
+        "target": {"const": "x86_64-linux"},
+        "version": {"const": "0.1.0"},
+        "locks": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["Cargo.lock", "Cargo.Bazel.lock", "MODULE.bazel.lock", "flake.lock"],
+          "properties": {
+            "Cargo.lock": {"$ref": "#/$defs/digest"},
+            "Cargo.Bazel.lock": {"$ref": "#/$defs/digest"},
+            "MODULE.bazel.lock": {"$ref": "#/$defs/digest"},
+            "flake.lock": {"$ref": "#/$defs/digest"}
+          }
+        }
+      }
+    },
+    "tools": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rustc", "cargo", "bazel", "nix", "python", "gcc", "binutils"],
+      "properties": {
+        "rustc": {"const": "1.99.1"},
+        "cargo": {"const": "1.99.0"},
+        "bazel": {"const": "8.7.0"},
+        "nix": {"const": "2.35.6"},
+        "python": {"const": "3.14.10"},
+        "gcc": {"const": "16.2.0"},
+        "binutils": {"const": "2.46"}
+      }
+    },
+    "members": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["SHA256SUMS", "bin/vpn-controller-guard", "bin/vpn-controllerd", "bin/vpnctl", "policy/profile.example.toml", "sbom.spdx.json", "systemd/sshd.service.d/egress.conf", "systemd/systemd-networkd.service.d/egress.conf", "systemd/tailscaled.service.d/egress.conf", "systemd/vpn-controller-base.service", "systemd/vpn-controller-guard.service", "systemd/vpn-controller-worker.service", "systemd/vpn-controller.service", "systemd/vpn-controller.socket", "systemd/vpnrecovery.slice", "systemd/vpntransport.slice"],
+      "properties": {
+        "SHA256SUMS": {"$ref": "#/$defs/digest"},
+        "bin/vpn-controller-guard": {"$ref": "#/$defs/digest"},
+        "bin/vpn-controllerd": {"$ref": "#/$defs/digest"},
+        "bin/vpnctl": {"$ref": "#/$defs/digest"},
+        "policy/profile.example.toml": {"$ref": "#/$defs/digest"},
+        "sbom.spdx.json": {"$ref": "#/$defs/digest"},
+        "systemd/sshd.service.d/egress.conf": {"$ref": "#/$defs/digest"},
+        "systemd/systemd-networkd.service.d/egress.conf": {"$ref": "#/$defs/digest"},
+        "systemd/tailscaled.service.d/egress.conf": {"$ref": "#/$defs/digest"},
+        "systemd/vpn-controller-base.service": {"$ref": "#/$defs/digest"},
+        "systemd/vpn-controller-guard.service": {"$ref": "#/$defs/digest"},
+        "systemd/vpn-controller-worker.service": {"$ref": "#/$defs/digest"},
+        "systemd/vpn-controller.service": {"$ref": "#/$defs/digest"},
+        "systemd/vpn-controller.socket": {"$ref": "#/$defs/digest"},
+        "systemd/vpnrecovery.slice": {"$ref": "#/$defs/digest"},
+        "systemd/vpntransport.slice": {"$ref": "#/$defs/digest"}
+      }
+    },
+    "helpers": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bashNonInteractive", "coreutils", "glibc", "iproute2", "kernel", "libgcc", "nftables", "openssh", "systemd", "tailscale"],
+      "properties": {
+        "bashNonInteractive": {"const": "/nix/store/0pyz2yqh3dicxn8sgiqgbvp052rxm42h-bash-5.3p20"},
+        "coreutils": {"const": "/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12"},
+        "glibc": {"const": "/nix/store/fnbham638axrrfpkmkhrmkhs50d76cyh-glibc-2.44-79"},
+        "iproute2": {"const": "/nix/store/lxhhdj5dfxrmh9p0qpx3299fvnxrwrzi-iproute2-7.3.0"},
+        "kernel": {"const": "/nix/store/pvzr7xk0s20jv6cn124lijs9zj1xz90a-linux-6.18.68"},
+        "libgcc": {"const": "/nix/store/3r57nrabqka34f0rscv7i167sivz3fly-gcc-16.2.0-lib"},
+        "nftables": {"const": "/nix/store/iffxa6i9x35jmihd0hk2ck9v6b8az265-nftables-1.1.7"},
+        "openssh": {"const": "/nix/store/fhydhyv46w7dz1m0jm3bnvbxyim32xh0-openssh-10.6p2"},
+        "systemd": {"const": "/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2"},
+        "tailscale": {"const": "/nix/store/2scpk8b550d4sxvgkfigw4j8f7rrx2pm-tailscale-1.106.5"}
+      }
+    },
+    "review": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["revision", "target", "sha256", "members", "helpers", "integration", "policy"],
+      "properties": {
+        "revision": {"$ref": "#/$defs/revision"},
+        "target": {"const": "x86_64-linux"},
+        "sha256": {"$ref": "#/$defs/digest"},
+        "members": {"$ref": "#/$defs/members"},
+        "helpers": {"$ref": "#/$defs/helpers"},
+        "integration": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["artifact.nix", "bundle.py", "units.nix", "module.nix"],
+          "properties": {
+            "artifact.nix": {"$ref": "#/$defs/digest"},
+            "bundle.py": {"$ref": "#/$defs/digest"},
+            "units.nix": {"$ref": "#/$defs/digest"},
+            "module.nix": {"$ref": "#/$defs/digest"}
+          }
+        },
+        "policy": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["links", "bootstrap", "profile", "resolver"],
+          "properties": {
+            "links": {"$ref": "#/$defs/digest"},
+            "bootstrap": {"$ref": "#/$defs/digest"},
+            "profile": {"$ref": "#/$defs/digest"},
+            "resolver": {"$ref": "#/$defs/digest"}
+          }
+        }
+      }
+    },
+    "installation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["review", "generation", "rendered_units", "nar"],
+      "properties": {
+        "review": {"$ref": "#/$defs/review"},
+        "generation": {"$ref": "#/$defs/digest"},
+        "rendered_units": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["systemd/sshd.service.d/egress.conf", "systemd/systemd-networkd.service.d/egress.conf", "systemd/tailscaled.service.d/egress.conf", "systemd/vpn-controller-base.service", "systemd/vpn-controller-guard.service", "systemd/vpn-controller-worker.service", "systemd/vpn-controller.service", "systemd/vpn-controller.socket", "systemd/vpnrecovery.slice", "systemd/vpntransport.slice"],
+          "properties": {
+            "systemd/sshd.service.d/egress.conf": {"$ref": "#/$defs/digest"},
+            "systemd/systemd-networkd.service.d/egress.conf": {"$ref": "#/$defs/digest"},
+            "systemd/tailscaled.service.d/egress.conf": {"$ref": "#/$defs/digest"},
+            "systemd/vpn-controller-base.service": {"$ref": "#/$defs/digest"},
+            "systemd/vpn-controller-guard.service": {"$ref": "#/$defs/digest"},
+            "systemd/vpn-controller-worker.service": {"$ref": "#/$defs/digest"},
+            "systemd/vpn-controller.service": {"$ref": "#/$defs/digest"},
+            "systemd/vpn-controller.socket": {"$ref": "#/$defs/digest"},
+            "systemd/vpnrecovery.slice": {"$ref": "#/$defs/digest"},
+            "systemd/vpntransport.slice": {"$ref": "#/$defs/digest"}
+          }
+        },
+        "nar": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["bashNonInteractive", "coreutils", "glibc", "iproute2", "kernel", "libgcc", "nftables", "openssh", "systemd", "tailscale"],
+          "properties": {
+            "bashNonInteractive": {"$ref": "#/$defs/digest"},
+            "coreutils": {"$ref": "#/$defs/digest"},
+            "glibc": {"$ref": "#/$defs/digest"},
+            "iproute2": {"$ref": "#/$defs/digest"},
+            "kernel": {"$ref": "#/$defs/digest"},
+            "libgcc": {"$ref": "#/$defs/digest"},
+            "nftables": {"$ref": "#/$defs/digest"},
+            "openssh": {"$ref": "#/$defs/digest"},
+            "systemd": {"$ref": "#/$defs/digest"},
+            "tailscale": {"$ref": "#/$defs/digest"}
+          }
+        }
+      }
+    },
+    "build": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "tools", "mode", "builder", "store", "output", "receipt", "clean", "shared_outputs", "built_at", "wall_ms", "peak_rss_kib", "tree_kib", "suites", "cargo_passed", "bazel_passed", "skipped", "sha256", "members"],
+      "properties": {
+        "source": {"$ref": "#/$defs/source"},
+        "tools": {"$ref": "#/$defs/tools"},
+        "mode": {"const": "opt"},
+        "builder": {"$ref": "#/$defs/digest"},
+        "store": {"$ref": "#/$defs/digest"},
+        "output": {"$ref": "#/$defs/digest"},
+        "receipt": {"$ref": "#/$defs/digest"},
+        "clean": {"const": true},
+        "shared_outputs": {"const": false},
+        "built_at": {"$ref": "#/$defs/timestamp"},
+        "wall_ms": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+        "peak_rss_kib": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+        "tree_kib": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+        "suites": {"const": 18},
+        "cargo_passed": {"const": 84},
+        "bazel_passed": {"const": 84},
+        "skipped": {"const": 0},
+        "sha256": {"$ref": "#/$defs/digest"},
+        "members": {"$ref": "#/$defs/members"}
+      }
+    },
+    "case": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["result", "positive4", "positive6", "trials4", "trials6", "leaks", "capture_drops", "subject_capture", "peer_capture", "observations"],
+      "properties": {
+        "result": {"const": "pass"},
+        "positive4": {"type": "integer", "minimum": 1, "maximum": 1000000000},
+        "positive6": {"type": "integer", "minimum": 1, "maximum": 1000000000},
+        "trials4": {"type": "integer", "minimum": 1, "maximum": 1000000000},
+        "trials6": {"type": "integer", "minimum": 1, "maximum": 1000000000},
+        "leaks": {"const": 0},
+        "capture_drops": {"const": 0},
+        "subject_capture": {"$ref": "#/$defs/digest"},
+        "peer_capture": {"$ref": "#/$defs/digest"},
+        "observations": {"$ref": "#/$defs/digest"}
+      }
+    },
+    "timeline": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["oldest_ms", "submission_ms", "effective_by_ms", "last_allowed_ms", "effective_expiry_ms", "detected_ms", "confirmed_ms", "through_ms", "error_ms", "trace"],
+      "properties": {
+        "oldest_ms": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+        "submission_ms": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+        "effective_by_ms": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+        "last_allowed_ms": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+        "effective_expiry_ms": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+        "detected_ms": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+        "confirmed_ms": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+        "through_ms": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+        "error_ms": {"type": "integer", "minimum": 1, "maximum": 6},
+        "trace": {"$ref": "#/$defs/digest"}
+      }
+    },
+    "locked": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cpu_millicores", "peak_rss_kib", "https_per_hour", "dns_per_hour"],
+      "properties": {
+        "cpu_millicores": {"type": "integer", "minimum": 1, "maximum": 1000000},
+        "peak_rss_kib": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+        "https_per_hour": {"const": 0},
+        "dns_per_hour": {"const": 0}
+      }
+    },
+    "rates": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cpu_millicores", "peak_rss_kib", "https_per_hour", "dns_per_hour"],
+      "properties": {
+        "cpu_millicores": {"type": "integer", "minimum": 1, "maximum": 1000000},
+        "peak_rss_kib": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+        "https_per_hour": {"type": "integer", "minimum": 1, "maximum": 1000000000},
+        "dns_per_hour": {"type": "integer", "minimum": 1, "maximum": 1000000000}
+      }
+    }
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["record", "record_sha256", "receipts"],
+  "properties": {
+    "record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "format", "source", "builds", "approved", "observed", "started_at", "finished_at", "reviewed_at", "expires_at", "lab", "hardware", "timings", "costs", "recovery", "exceptions", "pending"],
+      "properties": {
+        "kind": {"const": "operational"},
+        "format": {"const": 1},
+        "source": {"$ref": "#/$defs/source"},
+        "builds": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["first", "second"],
+          "properties": {
+            "first": {"$ref": "#/$defs/build"},
+            "second": {"$ref": "#/$defs/build"}
+          }
+        },
+        "approved": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["candidate", "previous"],
+          "properties": {
+            "candidate": {"$ref": "#/$defs/installation"},
+            "previous": {"$ref": "#/$defs/installation"}
+          }
+        },
+        "observed": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["candidate", "previous"],
+          "properties": {
+            "candidate": {"$ref": "#/$defs/installation"},
+            "previous": {"$ref": "#/$defs/installation"}
+          }
+        },
+        "started_at": {"$ref": "#/$defs/timestamp"},
+        "finished_at": {"$ref": "#/$defs/timestamp"},
+        "reviewed_at": {"$ref": "#/$defs/timestamp"},
+        "expires_at": {"$ref": "#/$defs/timestamp"},
+        "lab": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["topology", "driver", "candidate", "previous", "cases"],
+          "properties": {
+            "topology": {"const": "isolated-vde"},
+            "driver": {"$ref": "#/$defs/digest"},
+            "candidate": {"$ref": "#/$defs/digest"},
+            "previous": {"$ref": "#/$defs/digest"},
+            "cases": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["boot", "missing_profile", "invalid_credential", "units", "dns", "transport", "verifier", "recovery_ssh", "neighbour_discovery", "local_service", "lan", "peers", "forwarding", "new_flows", "established_flows", "route_replacement", "interface_recreation", "controller_death", "worker_death", "event_loss", "failed_close", "late_write", "reboot", "clock_bound", "sleep_inhibition", "failed_upgrade", "fallback"],
+              "properties": {
+                "boot": {"$ref": "#/$defs/case"},
+                "missing_profile": {"$ref": "#/$defs/case"},
+                "invalid_credential": {"$ref": "#/$defs/case"},
+                "units": {"$ref": "#/$defs/case"},
+                "dns": {"$ref": "#/$defs/case"},
+                "transport": {"$ref": "#/$defs/case"},
+                "verifier": {"$ref": "#/$defs/case"},
+                "recovery_ssh": {"$ref": "#/$defs/case"},
+                "neighbour_discovery": {"$ref": "#/$defs/case"},
+                "local_service": {"$ref": "#/$defs/case"},
+                "lan": {"$ref": "#/$defs/case"},
+                "peers": {"$ref": "#/$defs/case"},
+                "forwarding": {"$ref": "#/$defs/case"},
+                "new_flows": {"$ref": "#/$defs/case"},
+                "established_flows": {"$ref": "#/$defs/case"},
+                "route_replacement": {"$ref": "#/$defs/case"},
+                "interface_recreation": {"$ref": "#/$defs/case"},
+                "controller_death": {"$ref": "#/$defs/case"},
+                "worker_death": {"$ref": "#/$defs/case"},
+                "event_loss": {"$ref": "#/$defs/case"},
+                "failed_close": {"$ref": "#/$defs/case"},
+                "late_write": {"$ref": "#/$defs/case"},
+                "reboot": {"$ref": "#/$defs/case"},
+                "clock_bound": {"$ref": "#/$defs/case"},
+                "sleep_inhibition": {"$ref": "#/$defs/case"},
+                "failed_upgrade": {"$ref": "#/$defs/case"},
+                "fallback": {"$ref": "#/$defs/case"}
+              }
+            }
+          }
+        },
+        "hardware": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["topology", "namespace", "provider", "kernel", "nftables", "iproute2", "systemd", "tailscale", "host", "network", "browser", "cases"],
+          "properties": {
+            "topology": {"const": "networkd-static-dual-stack"},
+            "namespace": {"const": "single-host"},
+            "provider": {"const": "tailscale-mullvad"},
+            "kernel": {"const": "6.18.68"},
+            "nftables": {"const": "1.1.7"},
+            "iproute2": {"const": "7.3.0"},
+            "systemd": {"const": "262.2"},
+            "tailscale": {"const": "1.106.5"},
+            "host": {"$ref": "#/$defs/digest"},
+            "network": {"$ref": "#/$defs/digest"},
+            "browser": {"$ref": "#/$defs/digest"},
+            "cases": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["boot", "missing_profile", "invalid_credential", "units", "topology", "marking", "resolver", "browser_namespace", "real_provider", "wrong_exit", "identity_loss", "stale_probe", "dns_change", "exit_rotation", "verifier", "transport", "recovery_ssh", "neighbour_discovery", "local_service", "lan", "peers", "forwarding", "new_flows", "established_flows", "route_replacement", "interface_recreation", "controller_death", "worker_death", "event_loss", "lock_pressure", "socket_loss", "failed_close", "late_write", "expiry", "clock_bound", "sleep_inhibition", "unexpected_resume", "shutdown", "power_loss", "reboot", "failed_upgrade", "rollback"],
+              "properties": {
+                "boot": {"$ref": "#/$defs/case"},
+                "missing_profile": {"$ref": "#/$defs/case"},
+                "invalid_credential": {"$ref": "#/$defs/case"},
+                "units": {"$ref": "#/$defs/case"},
+                "topology": {"$ref": "#/$defs/case"},
+                "marking": {"$ref": "#/$defs/case"},
+                "resolver": {"$ref": "#/$defs/case"},
+                "browser_namespace": {"$ref": "#/$defs/case"},
+                "real_provider": {"$ref": "#/$defs/case"},
+                "wrong_exit": {"$ref": "#/$defs/case"},
+                "identity_loss": {"$ref": "#/$defs/case"},
+                "stale_probe": {"$ref": "#/$defs/case"},
+                "dns_change": {"$ref": "#/$defs/case"},
+                "exit_rotation": {"$ref": "#/$defs/case"},
+                "verifier": {"$ref": "#/$defs/case"},
+                "transport": {"$ref": "#/$defs/case"},
+                "recovery_ssh": {"$ref": "#/$defs/case"},
+                "neighbour_discovery": {"$ref": "#/$defs/case"},
+                "local_service": {"$ref": "#/$defs/case"},
+                "lan": {"$ref": "#/$defs/case"},
+                "peers": {"$ref": "#/$defs/case"},
+                "forwarding": {"$ref": "#/$defs/case"},
+                "new_flows": {"$ref": "#/$defs/case"},
+                "established_flows": {"$ref": "#/$defs/case"},
+                "route_replacement": {"$ref": "#/$defs/case"},
+                "interface_recreation": {"$ref": "#/$defs/case"},
+                "controller_death": {"$ref": "#/$defs/case"},
+                "worker_death": {"$ref": "#/$defs/case"},
+                "event_loss": {"$ref": "#/$defs/case"},
+                "lock_pressure": {"$ref": "#/$defs/case"},
+                "socket_loss": {"$ref": "#/$defs/case"},
+                "failed_close": {"$ref": "#/$defs/case"},
+                "late_write": {"$ref": "#/$defs/case"},
+                "expiry": {"$ref": "#/$defs/case"},
+                "clock_bound": {"$ref": "#/$defs/case"},
+                "sleep_inhibition": {"$ref": "#/$defs/case"},
+                "unexpected_resume": {"$ref": "#/$defs/case"},
+                "shutdown": {"$ref": "#/$defs/case"},
+                "power_loss": {"$ref": "#/$defs/case"},
+                "reboot": {"$ref": "#/$defs/case"},
+                "failed_upgrade": {"$ref": "#/$defs/case"},
+                "rollback": {"$ref": "#/$defs/case"}
+              }
+            }
+          }
+        },
+        "timings": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["lab_expiry", "lock_pressure", "socket_loss", "event_loss", "route_replacement", "interface_recreation", "wrong_exit", "dns_change", "controller_death", "worker_death", "failed_close", "late_write", "expiry"],
+          "properties": {
+            "lab_expiry": {"$ref": "#/$defs/timeline"},
+            "lock_pressure": {"$ref": "#/$defs/timeline"},
+            "socket_loss": {"$ref": "#/$defs/timeline"},
+            "event_loss": {"$ref": "#/$defs/timeline"},
+            "route_replacement": {"$ref": "#/$defs/timeline"},
+            "interface_recreation": {"$ref": "#/$defs/timeline"},
+            "wrong_exit": {"$ref": "#/$defs/timeline"},
+            "dns_change": {"$ref": "#/$defs/timeline"},
+            "controller_death": {"$ref": "#/$defs/timeline"},
+            "worker_death": {"$ref": "#/$defs/timeline"},
+            "failed_close": {"$ref": "#/$defs/timeline"},
+            "late_write": {"$ref": "#/$defs/timeline"},
+            "expiry": {"$ref": "#/$defs/timeline"}
+          }
+        },
+        "costs": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["budget", "measured", "locked", "window_seconds", "max_recheck_ms", "samples", "locked_samples", "receipt"],
+          "properties": {
+            "budget": {"$ref": "#/$defs/rates"},
+            "measured": {"$ref": "#/$defs/rates"},
+            "locked": {"$ref": "#/$defs/locked"},
+            "window_seconds": {"const": 3600},
+            "max_recheck_ms": {"type": "integer", "minimum": 1, "maximum": 3000},
+            "samples": {"type": "integer", "minimum": 3600, "maximum": 1000000000},
+            "locked_samples": {"type": "integer", "minimum": 3600, "maximum": 1000000000},
+            "receipt": {"$ref": "#/$defs/digest"}
+          }
+        },
+        "recovery": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["console", "ssh4", "ssh6", "direct", "failed_upgrade_closed", "restored_generation", "restored_locked", "restored_grants", "reverification", "receipt"],
+          "properties": {
+            "console": {"const": "pass"},
+            "ssh4": {"const": "pass"},
+            "ssh6": {"const": "pass"},
+            "direct": {"const": false},
+            "failed_upgrade_closed": {"const": true},
+            "restored_generation": {"$ref": "#/$defs/digest"},
+            "restored_locked": {"const": true},
+            "restored_grants": {"const": 0},
+            "reverification": {"const": "pass"},
+            "receipt": {"$ref": "#/$defs/digest"}
+          }
+        },
+        "exceptions": {"const": 0},
+        "pending": {"const": 0}
+      }
+    },
+    "record_sha256": {"$ref": "#/$defs/digest"},
+    "receipts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "history", "license", "notices", "reporting", "builders", "budgets", "lab", "provider", "hardware", "recovery", "owner"],
+      "properties": {
+        "source": {"$ref": "#/$defs/digest"},
+        "history": {"$ref": "#/$defs/digest"},
+        "license": {"$ref": "#/$defs/digest"},
+        "notices": {"$ref": "#/$defs/digest"},
+        "reporting": {"$ref": "#/$defs/digest"},
+        "builders": {"$ref": "#/$defs/digest"},
+        "budgets": {"$ref": "#/$defs/digest"},
+        "lab": {"$ref": "#/$defs/digest"},
+        "provider": {"$ref": "#/$defs/digest"},
+        "hardware": {"$ref": "#/$defs/digest"},
+        "recovery": {"$ref": "#/$defs/digest"},
+        "owner": {"$ref": "#/$defs/digest"}
+      }
+    }
+  }
+}
