@@ -1,7 +1,7 @@
 # Consume the same simple single-value unit files as the unsigned bundle.
 # Reject duplicate, multiline and unsupported directives rather than silently
 # providing different systemd policies in the two installation formats.
-{ lib }:
+{ lib, package }:
 let
   parse = source:
     let
@@ -31,7 +31,11 @@ let
       unitConfig = builtins.removeAttrs u [ "Description" "After" "Before" "Requires" "Wants" "BindsTo" "Conflicts" ];
     } // lib.optionalAttrs (u ? Description) { description = u.Description; };
   service = source: let data = parse source;
-    in unit data // { serviceConfig = data.Service or {}; };
+    in unit data // { serviceConfig = lib.mapAttrs (name: value:
+      if builtins.elem name [ "ExecStart" "ExecStop" ] then
+        assert lib.hasPrefix "/run/current-system/sw/bin/" value;
+        "${package}/bin/" + lib.removePrefix "/run/current-system/sw/bin/" value
+      else value) (data.Service or {}); };
   socket = source: let data = parse source;
     in unit data // { socketConfig = data.Socket; };
   slice = source: let data = parse source;

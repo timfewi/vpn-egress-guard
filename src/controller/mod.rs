@@ -6,7 +6,7 @@ mod verification;
 mod worker_client;
 use crate::{
     domain::{
-        identity::Observed,
+        identity::{Observed, Stamp},
         lease::continuous,
         machine::{Machine, State},
         policy::CONTROLLER,
@@ -15,6 +15,7 @@ use crate::{
     platform::{
         clock::{boottime, sample},
         profile::RuntimeProfile,
+        routes::{self, Source},
         status,
         watch::Monitor,
     },
@@ -51,6 +52,7 @@ struct Controller {
     clocks: (u64, u64),
     machine: Machine<Sample>,
     profile: RuntimeProfile,
+    resolver: Stamp,
     monitor: Arc<Monitor>,
     catalog: Catalog,
     boot: Uuid,
@@ -108,6 +110,10 @@ impl Controller {
     fn current(&self) -> bool {
         continuous(self.clocks, sample())
             && RuntimeProfile::load().is_ok_and(|p| p == self.profile)
+            && self
+                .monitor
+                .resolver_file()
+                .is_ok_and(|(_, stamp)| stamp == self.resolver)
             && self.monitor.stamp().is_ok()
     }
     // A queued lock owns the next close. Do not spend another writer round
@@ -220,6 +226,10 @@ async fn launch(listener: UnixListener) -> Result<()> {
     let (writer, epoch) = Client::connect().await?;
     let machine = scheduler::restart(epoch, Path::new(INTENT))?;
     let (tx, rx, interlock) = scheduler::inbox();
+    let monitor = Arc::new(Monitor::open()?);
+    // Keep the preflighted resolver identity even between verification attempts.
+    let (bytes, resolver) = monitor.resolver_file()?;
+    routes::resolver(&bytes)?;
     status::publish(Path::new(EXPORT), boot, boottime(), State::Locked, None)?;
     let mut controller = Controller {
         writer,
@@ -228,7 +238,8 @@ async fn launch(listener: UnixListener) -> Result<()> {
         machine,
         boot,
         profile: RuntimeProfile::load()?,
-        monitor: Arc::new(Monitor::open()?),
+        resolver,
+        monitor,
         catalog: Catalog::default(),
         intent: None,
         selected: None,

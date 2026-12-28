@@ -9,19 +9,20 @@ let
       fileSystems."/" = { device = "/dev/synthetic"; fsType = "ext4"; };
     } settings ];
   }).config;
-  synthetic = {
-    services.vpnController = { enable = true; qualifiedHost = true; };
-    networking = { firewall.enable = false; useDHCP = false; useNetworkd = true; resolvconf.enable = false; };
-    services.resolved.enable = false;
-    services.openssh.enable = true;
-    services.tailscale = { enable = true; useRoutingFeatures = "client"; };
-  };
+  artifacts = import ./artifact.nix { inherit pkgs; };
+  inherit (artifacts) fixture;
+  synthetic = import ./fixture.nix fixture;
+  opt = artifacts.package fixture;
   off = evaluate {};
   on = evaluate synthetic;
-  bad = evaluate (lib.recursiveUpdate synthetic {
+  modified = attrs: evaluate (lib.recursiveUpdate synthetic attrs);
+  bad = modified {
     networking.firewall.enable = true;
-    services.vpnController.qualifiedHost = false;
-  });
+    services.vpnController = { qualifiedHost = false; independentRecovery = false; };
+    systemd.services.tailscaled.requires = lib.mkForce [];
+  };
+  wrong = modified { services.vpnController.review.sha256 = fixture.review.members.SHA256SUMS; };
+  changed = attrs: !(artifacts.valid (lib.recursiveUpdate fixture { review = attrs; }));
   violations = c: map (v: v.message) (builtins.filter (v: !v.assertion) c.assertions);
   units = on.systemd.services;
   guard = units.vpn-controller-guard;
@@ -35,11 +36,19 @@ in {
     && !(off.systemd.services ? vpn-controller-guard) && !(off.systemd.services ? vpn-controller)
     && !(off.systemd.sockets ? vpn-controller) && !(off.users.users ? vpncontroller)
     && !(off.users.groups ? vpnwriter) && !(off.systemd.slices ? vpntransport)
-    && off.services.vpnController.package.drvPath == package.drvPath
+    && off.services.vpnController.archive == null && off.services.vpnController.review == {}
+    && !off.services.vpnController.independentRecovery
   );
   enabled = proof "enabled" (
     lib.assertMsg (violations on == []) (builtins.toJSON (violations on))
-    && on.services.vpnController.package.drvPath == package.drvPath
+    && opt.drvPath != package.drvPath && named opt on.environment.systemPackages
+    && controller.serviceConfig.ExecStart == "${opt}/bin/vpn-controllerd"
+    && writer.serviceConfig.ExecStart == "${opt}/bin/vpn-controllerd --network-worker"
+    && guard.serviceConfig.ExecStart == "${opt}/bin/vpn-controller-guard initialize"
+    && guard.serviceConfig.ExecStop == "${opt}/bin/vpn-controller-guard close"
+    && units.vpn-controller-base.serviceConfig.ExecStart == guard.serviceConfig.ExecStop
+    && !(units.vpn-controller-base.serviceConfig ? ExecStartPre)
+    && writer.serviceConfig ? ExecStartPre && controller.serviceConfig ? ExecStartPre
     && on.users.users.vpncontroller.uid == 39801 && on.users.users.vpnguard.uid == 39802
     && on.users.users.vpnobserver.uid == 39803 && on.users.users.vpnoperator.uid == 39804
     && controller.serviceConfig.User == "vpncontroller" && controller.serviceConfig.CapabilityBoundingSet == ""
@@ -62,6 +71,15 @@ in {
   );
   rejected = proof "rejected" (
     named "vpnController: conflicting firewall owner" (violations bad)
-    && named "vpnController: independent qualification and recovery required" (violations bad)
+    && named "vpnController: independent qualification required" (violations bad)
+    && named "vpnController: independent recovery required" (violations bad)
+    && named "vpnController: service fencing or producer ordering changed" (violations bad)
+    && named "vpnController: missing or mismatched review inputs" (violations wrong)
+    && !(artifacts.valid { archive = null; review = {}; })
+    && changed { members."systemd/vpn-controller.service" = fixture.review.sha256; }
+    && changed { members."extra" = fixture.review.sha256; }
+    && changed { helpers.nftables = "unreviewed"; }
+    && changed { integration."module.nix" = fixture.review.sha256; }
+    && changed { policy.links = ""; } && changed { target = "aarch64-linux"; }
   );
 }
