@@ -1,0 +1,341 @@
+"""Pure checks for disposable lab records. No helper, IPC or authorization path."""
+
+from copy import deepcopy
+from dataclasses import dataclass
+import json
+from pathlib import Path
+import re
+import sys
+
+
+LIMIT = 512 * 1024
+MAX_AUDITS = 8_000 // 50 + 1  # one per 50 ms plus the final confirmation
+PHASES = {
+    'boot': ('boot',),
+    'closed': ('closed',),
+    'expiry': ('closed', 'install', 'audit', 'closed', 'closed'),
+    'changes': ('closed', 'install', 'audit', 'stale', 'stale', 'closed'),
+    'window': ('closed', 'install', 'audit', 'closed'),
+}
+
+
+def require(ok):
+    if not ok:
+        raise ValueError('inconsistent lab evidence')
+
+
+def unique(items):
+    obj = dict(items)
+    require(len(items) == len(obj))
+    return obj
+
+
+def invalid_number(_):
+    raise ValueError('integer required')
+
+
+def decode(text):
+    return json.loads(text, object_pairs_hook=unique, parse_float=invalid_number,
+                      parse_constant=invalid_number)
+
+
+def exact(actual, expected):
+    # Python otherwise treats booleans as integers, including in nested objects.
+    require(json.dumps(actual, sort_keys=True) == json.dumps(expected, sort_keys=True))
+
+
+def fields(obj, *keys):
+    require(type(obj) is dict and obj.keys() == set(keys))
+
+
+def integer(value, low=0, high=2**63 - 1):
+    require(type(value) is int and low <= value <= high)
+    return value
+
+
+def native_policy(policy, boot):
+    # Translate only the trusted, structural lab specification. The observations
+    # must independently meet it, including operators, verdicts and every range.
+    expected = deepcopy(policy[:5] if boot else policy)
+    expected[2]['set'].pop('elem')
+    for row in expected[5:]:
+        for expr in row['rule']['expr']:
+            if 'match' not in expr:
+                continue
+            match = expr['match']
+            left = match['left']
+            if 'socket' in left:
+                require(left['socket'].pop('level') == 1)  # proven in text below
+            elif 'ct' in left:
+                match['right'] = {'reply': 1, 'established': 2}[match['right']]
+            elif left == {'payload': {'protocol': 'ip', 'field': 'daddr'}} and match['op'] == '!=':
+                denied = match['right']['set']
+                exact(denied[-2:], [{'prefix': {'addr': addr, 'len': 4}}
+                                    for addr in ('224.0.0.0', '240.0.0.0')])
+                denied[-2:] = [{'prefix': {'addr': '224.0.0.0', 'len': 3}}]
+    return expected
+
+
+def image(text, policy, boot):
+    data = decode(text)
+    fields(data, 'nftables')
+    rows = data['nftables']
+    expected = native_policy(policy, boot)
+    require(type(rows) is list and len(rows) == len(expected))
+    release = rows[0]['metainfo']['release_name']
+    require(type(release) is str and release.isprintable() and 0 < len(release) <= 80)
+    expected[0]['metainfo']['release_name'] = release
+    if 'set' in rows[4]:  # kernel lists chains before the set
+        expected.insert(4, expected.pop(2))
+    handles = set()
+    for actual, wanted in zip(rows[1:], expected[1:], strict=True):
+        kind, = wanted
+        handle = integer(actual[kind]['handle'], 1, 2**64 - 1)
+        require((kind, handle) not in handles)
+        handles.add((kind, handle))
+        wanted[kind]['handle'] = handle
+        if kind == 'set':
+            entries = actual[kind].pop('elem', [])
+    exact(rows, expected)
+    return rows, entries
+
+
+def operand(value):
+    if type(value) is not dict:
+        return str(value)
+    if 'set' in value:
+        return '{ ' + ', '.join(map(operand, value['set'])) + ' }'
+    p = value['prefix']
+    return f"{p['addr']}/{p['len']}"
+
+
+def expression(expr):
+    if 'accept' in expr:
+        return 'accept'
+    test = expr['match']
+    left, right = test['left'], test['right']
+    if 'socket' in left:
+        return 'socket cgroupv2 level 1 ' + json.dumps(right)
+    if 'ct' in left:
+        return 'ct state ' + hex(right) if left['ct']['key'] == 'state' else f'ct direction {right}'
+    if 'meta' in left:
+        key = left['meta']['key']
+        if key == 'oifname':
+            return 'oifname ' + json.dumps(right)
+        name = key if key == 'oif' else 'meta ' + key
+    else:
+        name = '{protocol} {field}'.format(**left['payload'])
+    return name + (' != ' if test['op'] == '!=' else ' ') + operand(right)
+
+
+def listing(text, rows, timer):
+    # Whole lines, not selector substrings. A comment or another rule cannot
+    # supply a missing level. Each exact predicate stays on its own handle.
+    handles = {row['name']: row['handle'] for item in rows[1:5] for row in item.values()}
+    lines = [line.strip(' \t') for line in text.split('\n') if line.strip(' \t')]
+    expected = [f"table inet vpn_guard {{ # handle {handles['vpn_guard']}",
+                f"set lease {{ # handle {handles['lease']}", 'type iface_index', 'flags timeout']
+    if timer:
+        element = lines[len(expected)]
+        timer.corroborate(element)
+        expected.append(element)
+    expected.append('}')
+    for chain in ('output', 'forward'):
+        expected += [f'chain {chain} {{ # handle {handles[chain]}',
+                     f'type filter hook {chain} priority 10; policy drop;']
+        if chain == 'output':
+            for row in rows[5:]:
+                rule = row['rule']
+                body = ' '.join(map(expression, rule['expr']))
+                expected.append(f"{body} comment {json.dumps(rule['comment'])} # handle {rule['handle']}")
+        expected.append('}')
+    require(lines == expected + ['}'])
+
+
+def elapsed(first, last):
+    for pair in (first, last):
+        require(type(pair) is list and len(pair) == 2)
+        for value in pair:
+            integer(value)
+    boot, awake = (b - a for a, b in zip(first, last, strict=True))
+    require(min(boot, awake) >= 0 and abs(boot - awake) <= 100)
+    return boot
+
+
+def residual(entries, name, seconds):
+    require(type(entries) is list and len(entries) == 1)
+    fields(entries[0], 'elem')
+    item = entries[0]['elem']
+    fields(item, 'val', 'timeout', 'expires')
+    require(item['val'] == name)
+    timeout = integer(item['timeout'])
+    left = integer(item['expires'], 1, timeout)
+    if timeout == seconds:
+        return left * 1000, 1000
+    require(timeout == seconds * 1000 and left > 20)
+    return left, 20
+
+
+@dataclass(frozen=True)
+class Timer:
+    grant: tuple
+    actual: int
+    name: str
+    first: int
+    last: int
+    margin: int
+    earliest: int
+    latest: int
+
+    def corroborate(self, line):
+        seconds = self.grant[1]
+        prefix = f'elements = {{ "{self.name}" timeout {seconds}s expires '
+        if self.actual != self.grant[0] and not line.startswith(prefix):
+            # Only in the deliberate stale negative can the unresolved
+            # number also be printed without quotes in the text view.
+            prefix = f'elements = {{ {self.name} timeout {seconds}s expires '
+        require(line.startswith(prefix) and line.endswith(' }'))
+        match = re.fullmatch(r'(?:([1-8])s)?(?:([1-9][0-9]{0,2})ms)?', line[len(prefix):-2])
+        require(match and (self.margin == 20 or not match[2]))
+        left = 1000 * int(match[1] or 0) + int(match[2] or 0)
+        require(self.last <= left <= self.first)
+
+
+def active(record, before, after, duration, prior):
+    lease = record['lease']
+    fields(lease, 'index', 'seconds', 'oldest', 'submitted', 'pre', 'post')
+    index = integer(lease['index'], 2, 2**31 - 1)
+    seconds = integer(lease['seconds'], 1, 8)
+    stale = record['phase'] == 'stale'
+    actual = integer(lease['pre'][0], 2, 2**31 - 1)
+    require((actual != index) == stale)
+    exact(lease['pre'], [actual, 'tailscale0', index if stale else 0])
+    exact(lease['post'], lease['pre'])
+    # An unresolved old index is required only in the deliberate negative.
+    name = str(index) if stale else 'tailscale0'
+    first, margin = residual(before, name, seconds)
+    last, other = residual(after, name, seconds)
+    require(margin == other and 0 <= first - last <= duration + margin)
+    origin, submitted = lease['oldest'], lease['submitted']
+    start, end = record['start'], record['end']
+    ttl = seconds * 1000
+    require(elapsed(origin, submitted) + ttl <= 8000)
+    elapsed(submitted, start)
+    elapsed(origin, end)
+    if record['phase'] == 'install':
+        exact(start, submitted)
+    require(start[0] + last - margin > end[0])
+    earliest = max(submitted[0] + ttl, start[0] + first - margin)
+    latest = end[0] + last + margin
+    require(latest <= origin[0] + 10000)
+    grant = (index, seconds, origin, submitted)
+    if prior:
+        require(grant == prior.grant and margin == prior.margin and first <= prior.last)
+        if prior.name == name:
+            require(prior.actual == actual)
+        earliest, latest = max(earliest, prior.earliest), min(latest, prior.latest)
+    require(earliest <= latest and end[0] < latest)
+    return Timer(grant, actual, name, first, last, margin, earliest, latest)
+
+
+@dataclass(frozen=True)
+class Reading:
+    base: list
+    end: list
+    timer: Timer | None
+
+
+def check(record, policy, previous=None):
+    try:
+        fields(record, 'phase', 'before', 'listing', 'after', 'start', 'end', 'lease', 'continuity')
+        require(record['continuity'] is True)
+        for key in ('before', 'listing', 'after'):
+            text = record[key]
+            require(type(text) is str and text.isascii() and 0 < len(text) <= LIMIT)
+        duration = elapsed(record['start'], record['end'])
+        require(duration < 2000)
+        phase = record['phase']
+        base, before = image(record['before'], policy, phase == 'boot')
+        second, after = image(record['after'], policy, phase == 'boot')
+        exact(base, second)
+        if previous:
+            elapsed(previous.end, record['start'])
+            exact(base, previous.base)
+        if phase in ('closed', 'boot'):
+            require(record['lease'] is None and before == after == [])
+            timer = None
+        else:
+            require(phase in ('install', 'audit', 'stale'))
+            timer = active(record, before, after, duration, previous.timer if previous else None)
+        listing(record['listing'], base, timer)
+        return Reading(base, record['end'], timer)
+    except (TypeError, KeyError, IndexError, RecursionError) as error:
+        raise ValueError('malformed lab evidence') from error
+
+
+def packets(pairs):
+    # Per-flow capture presence [subject, peer]. The source port binds each
+    # family and protocol to the corresponding echo or denial experiment.
+    expected = {}
+    for i, family in enumerate((4, 6)):
+        for j, proto in enumerate(('tcp', 'udp')):
+            expected[f'{family}/{proto}/{43000 + 2*i + j}'] = [True, True]
+        for base in (43100, 43102, 43104):
+            expected[f'{family}/udp/{base+i}'] = [base == 43100] * 2
+    exact(pairs, expected)
+
+
+def complete(mode, readings):
+    expected = PHASES[mode]
+    if mode == 'window':
+        count = len(readings) - 3
+        require(1 <= count <= MAX_AUDITS)
+        expected = ('closed', 'install') + ('audit',) * count + ('closed',)
+    require(tuple(phase for phase, _ in readings) == expected)
+    if mode in ('closed', 'boot'):
+        return
+    baseline, install = readings[0][1], readings[1][1]
+    _, seconds, origin, submitted = install.timer.grant
+    elapsed(baseline.end, origin)
+    if mode == 'expiry':
+        require(seconds == 3 and elapsed(origin, submitted) >= 1100)
+        require(elapsed(submitted, readings[-2][1].end) >= 2700)
+        require(elapsed(origin, readings[-2][1].end) <= 10000)
+        require(elapsed(origin, readings[-1][1].end) > 10200)
+    else:
+        require(seconds == 8 and origin == submitted)
+    elapsed(origin, readings[-1][1].end)
+
+
+def replay(stream, policy):
+    mode = stream.readline(32).decode('ascii').removesuffix('\n')
+    readings = []
+    require(mode in PHASES)
+    limit = MAX_AUDITS + 3 if mode == 'window' else len(PHASES[mode])
+    while len(readings) < limit:
+        raw = stream.readline(4 * 1024 * 1024)
+        if not raw:
+            break
+        require(raw.endswith(b'\n'))
+        record = decode(raw.decode('ascii'))
+        previous = readings[-1][1] if readings else None
+        readings.append((record['phase'], check(record, policy, previous)))
+    require(not stream.read(1))
+    complete(mode, readings)
+    return mode
+
+
+if __name__ == '__main__':
+    try:
+        if sys.argv[1:] == ['packets']:
+            raw = sys.stdin.buffer.read(4097)
+            require(len(raw) <= 4096)
+            packets(decode(raw.decode('ascii')))
+            result = 'packets'
+        else:
+            require(len(sys.argv) == 1)
+            source = Path(__file__).resolve().parents[1] / 'tests/fixtures/closed.json'
+            result = replay(sys.stdin.buffer, decode(source.read_bytes())['image']['nftables'])
+    except (ValueError, KeyError, TypeError, RecursionError, OSError):
+        sys.exit('invalid lab record')
+    print('consistent lab record only:', result)

@@ -15,6 +15,7 @@ python3 -IB ci/locks.py
 python3 -IB ci/architecture.py --self-test
 python3 -IB ci/architecture.py
 python3 -IB qualification/evidence.py --self-test
+python3 -IB qualification/adapter_test.py
 
 # Only preparation should need public downloads. No repinning during a check.
 cargo fetch --locked --target x86_64-unknown-linux-gnu

@@ -51,7 +51,16 @@ impl Source for Kernel {
             Query::Table(v6) => self.data[family(v6)]["routes"].clone(),
             Query::Lookup(ip, uid) => {
                 assert!(matches!(uid, 65534 | CONTROLLER));
-                let mut row = json!({"dst":ip,"uid":uid,"table":52,"dev":"tailscale0","prefsrc":self.data[family(ip.is_ipv6())]["source"],"cache":[]});
+                let mut row = json!({"dst":ip,"table":52,"dev":"tailscale0","prefsrc":self.data[family(ip.is_ipv6())]["source"],"flags":[]});
+                // The query carries the UID even though IPv6 omits the echo.
+                if ip.is_ipv6() {
+                    row["from"] = json!("::");
+                    row["metric"] = json!(1024);
+                    row["pref"] = json!("medium");
+                } else {
+                    row["uid"] = json!(uid);
+                    row["cache"] = json!([]);
+                }
                 match self.fault {
                     "alternate" if ip == DNS6 && uid != CONTROLLER => row["dev"] = json!("uplink0"),
                     "wrong family" if ip == DNS4 => row["prefsrc"] = json!("fd7a:115c:a1e0::4"),

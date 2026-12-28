@@ -45,16 +45,32 @@ service UID. The worker has no public control listener or HTTP duties.
 
    This is one batch, never separate commands. Only leased rules reference
    this set, always alongside the tunnel name. All changes use a fixed `nft`
-   executable, no shell, a cleared environment, bounded output and a 650 ms
+   executable, no shell, a cleared environment, bounded output and a 150 ms
    command deadline. Timeout kills and reaps before reconciliation. Only the
    owner may touch the table. Reject incompatible concurrent firewall managers.
 4. Verify readback shape, priority, chains, drop policies, rule order and lease
    references. Compare the entire kernel image captured just after installation,
    except metadata and the expiring element. Require exactly the expected
-   index, timeout and a safe positive remaining lifetime. Check both the
-   earliest safe status expiry and latest possible kernel expiry against
-   the original bound. The seconds and milliseconds encodings must be
-   unambiguous. Require a qualified timer resolution and scheduling bound.
+   index, timeout and a safe positive remaining lifetime. The kernel key
+   remains numeric even when the element is printed as `tailscale0`. Before
+   installation (or an active inspection), query that fixed name on the local
+   socket descriptor using SIOCGIFINDEX and confirm the reverse SIOCGIFNAME.
+   Compare to the prepared path and its non-nil worker event stamp. Repeat
+   both directions after JSON, numeric text, JSON. Fail on any lost event,
+   changed stamp, device or name. Do not retry on a new device. An unresolved
+   decimal string is not an index witness. This assumes timely notification,
+   a single namespace and exclusive table ownership. An undelivered change
+   and restoration between samples can evade detection.
+
+   Check both the earliest safe status expiry and latest possible kernel
+   expiry against the original bound. The seconds and milliseconds encodings
+   must be unambiguous. With rounding margin R, residual L and timestamps
+   S (submit), O (observed), report at most S + L - R. O + L + R must cover
+   S + requested TTL without exceeding the oldest start + 10000. Intersect
+   subsequent expiry intervals with this feasible range. Reject an increased
+   residual or changed timeout or units. A passive check never moves the
+   original status end. Require a qualified timer resolution and scheduling
+   bound.
 5. A missing table, lost event, failed acknowledgement, wrong token, replay,
    overdue write, changed base or peer death invalidates the session. Alarm
    without identifiers. Retry physical closure, never reuse the authority of a
@@ -84,7 +100,7 @@ This is fault detection, not a way to make suspend safe. Inhibit sleep.
 | Operation | Requested bound or action (ms) |
 | --- | --- |
 | LocalAPI GET or PATCH | 750 each. Only PATCH is non-interruptible by lock. A timeout does not prove that the provider rejected it. Remain closed and re-read on fresh explicit selection. |
-| Route helper / nft command | 450 / 650 each, plus 150 for kill and reap on failure. No successful receipt on timeout. |
+| Route helper / nft command | 450 / 150 each, plus 150 for kill and reap on failure. Three sequential nft reads cost up to 450, a write with all three up to 600 before cleanup. No successful receipt on timeout. |
 | Private frame / complete client exchange | 300 per send and initial worker request read, 2800 for a client round trip including queue and reply. A timeout abandons the stream, not the writer. |
 | Lock after admission | At most one outstanding exchange (2800) or PATCH (750), then one close exchange (2800). The 5600 budget excludes local scheduling, CPU and durable file operations. Never promise confirmed closure after a timeout. |
 | Verification | Target 3000 between starts, never overlap checks. Wake for inspection 20 ms before that target or at the earlier 500 ms idle audit. A slow check, audit or dispatch can still delay the next start. No status request starts one. |
@@ -117,8 +133,8 @@ milliseconds. These are injected delays, not performance or packet results.
   adds 101 asleep, detection 1751, confirmed 1771. A previously expired
   element detected at 7650 requires a new closed readback at 7670 too.
 * Lost install reply at 1150 leads to serial close at 1170. Late effect 3200,
-  read 3220, confirmed close 3240, no ready. Unreaped at 1900 (650 + 150
-  after submission) leaves an unknown state with no competing close. A failed
+  read 3220, confirmed close 3240, no ready. Unreaped at 1900 (an injected
+  800 ms stall, not the helper limit) leaves unknown with no competing close. A failed
   explicit close at 1150 and retry at 1170 never produce a closed receipt.
 * A full 16-call queue and indefinitely pending read yield to lock on the
   next poll even with ready change, tick and completion. A dropped Unix peer
@@ -127,3 +143,14 @@ milliseconds. These are injected delays, not performance or packet results.
 * Previous start 100, next target 3100, idle audit due 3300. With no pending
   check the audit wakes at 3080 instead. Commands do not reset this deadline.
   The lead is a scheduling allowance, not a measured latency or extra TTL.
+
+The `native_lease` suite uses the same writer and a synthetic named readback:
+close 470, confirmed and prepared 500, submit 900, observed 1000. A seven-second
+grant reading six seconds has margin 1000, conservative end 5900 and latest
+possible end 8000, inside 10500. Idle reads every 500 through the next target
+3500 and a final check at 5899 return 5900. With no renewal the next audit at
+5900 leads to serial closure confirmed at 5930. Loss of acknowledgement,
+deletion or reuse during install instead causes reconciliation at 1000 and
+confirmation at 1030. A new monitor epoch before submit blocks the install.
+A changed index, implausible timer or missing element on recheck also retires
+the session. These times do not guarantee that any real close will succeed.

@@ -2,6 +2,8 @@
 #![forbid(unsafe_code)]
 #[path = "support/packet.rs"]
 mod packet;
+#[path = "support/path.rs"]
+mod path;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -225,15 +227,68 @@ fn run(input: Input) -> Result<Value, ()> {
     })
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LeaseObservation {
+    expected_index: u32,
+    index_before: u32,
+    index_after: u32,
+    ttl_ms: u64,
+    oldest_ms: u64,
+    submitted_ms: u64,
+    observed_ms: u64,
+}
+
 fn readback_request(bytes: &[u8]) -> Option<bool> {
     let mut request = unique_json(bytes).ok()?;
     let fields = request.as_object_mut()?;
-    if fields.len() != 3 || !fields.get("links")?.is_object() {
+    if !fields.get("links")?.is_object() {
         return None;
     }
     let links: Links = serde_json::from_value(fields.remove("links")?).ok()?;
     let image = serde_json::to_vec(fields.get("image")?).ok()?;
-    Some(readback::closed(&image, Some(&links)).is_ok())
+    match fields.get("kind")?.as_str()? {
+        "readback" if fields.len() == 2 => Some(readback::closed(&image, Some(&links)).is_ok()),
+        "nft_observation" if fields.len() == 5 => {
+            let lease = fields.remove("lease")?;
+            let listing = fields.get("listing")?.as_str()?.as_bytes();
+            let continuity = fields.get("continuity")?.as_bool()?;
+            // Offline continuity represents the bracketing read. The live
+            // adapter always obtains two separate images itself.
+            if lease.is_null() {
+                return Some(
+                    readback::observe(&image, listing, &image, Some(&links), continuity).is_ok(),
+                );
+            }
+            if !lease.is_object() {
+                return None;
+            }
+            let obs: LeaseObservation = serde_json::from_value(lease).ok()?;
+            let identity = readback::Identity {
+                expected_index: obs.expected_index,
+                index_before: obs.index_before,
+                index_after: obs.index_after,
+            };
+            let elapsed = obs.observed_ms.checked_sub(obs.submitted_ms)?;
+            let entry = readback::observe_lease(
+                &image, listing, &image, &links, continuity, identity, elapsed,
+            )
+            .ok()?
+            .entry?;
+            Some(
+                entry
+                    .confirmed(
+                        obs.expected_index,
+                        obs.ttl_ms,
+                        obs.oldest_ms,
+                        obs.submitted_ms,
+                        obs.observed_ms,
+                    )
+                    .is_some(),
+            )
+        }
+        _ => None,
+    }
 }
 
 fn main() -> ExitCode {
@@ -249,9 +304,21 @@ fn main() -> ExitCode {
     }
     // The first pass is only for routing. Never use a lossy Value to decide
     // acceptance: reparse original bytes and reject duplicate nested fields.
-    if serde_json::from_slice::<Value>(&bytes).is_ok_and(|v| v["kind"] == "readback") {
-        println!("{}", readback_request(&bytes).unwrap_or(false));
-        return ExitCode::SUCCESS;
+    if let Ok(request) = serde_json::from_slice::<Value>(&bytes) {
+        let verdict = match request["kind"].as_str() {
+            Some("readback" | "nft_observation") => Some(readback_request(&bytes).unwrap_or(false)),
+            // No I/O driver or timer, and only the inert replay implementation.
+            Some("path_observation") => Some(
+                tokio::runtime::Builder::new_current_thread()
+                    .build()
+                    .is_ok_and(|rt| rt.block_on(path::replay(&bytes)).is_some()),
+            ),
+            _ => None,
+        };
+        if let Some(ok) = verdict {
+            println!("{ok}");
+            return ExitCode::SUCCESS;
+        }
     }
     if bytes.len() > 65_536 {
         return ExitCode::FAILURE;

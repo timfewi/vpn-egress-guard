@@ -1,8 +1,10 @@
-//! Pure nft JSON readback. Derive a second, structural representation from the
+//! Pure nft readback. Derive a second, structural representation from the
 //! typed policy. Neither the submitted text nor an earlier listing defines it.
+mod listing;
 use crate::{
     domain::{
         address::{ALLOW6, DENY4, DENY6},
+        lease::WRITE_BUDGET,
         policy::{CONTROLLER, Flow, Link, Links, Principal, Rule, TUNNEL, Target, UPLINK, rules},
     },
     enforcement::worker::Entry,
@@ -15,6 +17,12 @@ use std::collections::BTreeSet;
 type Result<T> = std::result::Result<T, &'static str>;
 pub(super) const TABLE: &str = "vpn_guard";
 const VERSION: &str = "1.1.7";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Dialect {
+    Structural,
+    Native,
+}
 
 pub struct View {
     // Preserve row and handle continuity after installation, not across resets.
@@ -35,6 +43,21 @@ fn prefix(cidr: &str) -> Value {
 fn prefixes(list: &[&str]) -> Value {
     json!({"set":list.iter().map(|s|prefix(s)).collect::<Vec<_>>()})
 }
+fn denied(v6: bool, dialect: Dialect) -> Value {
+    if v6 {
+        return prefixes(DENY6);
+    }
+    // Exactly two aligned halves of 224/3. Never truncate a changed policy
+    // or normalize arbitrary ranges, overlapping members or reordered sets.
+    if dialect == Dialect::Native
+        && let Some(rest) = DENY4.strip_suffix(&["224.0.0.0/4", "240.0.0.0/4"])
+    {
+        let mut merged = rest.to_vec();
+        merged.push("224.0.0.0/3");
+        return prefixes(&merged);
+    }
+    prefixes(DENY4)
+}
 fn meta(key: &str) -> Value {
     json!({"meta":{"key":key}})
 }
@@ -44,7 +67,7 @@ fn field(protocol: &str, field: &str) -> Value {
 
 /// One exact encoding per selector, including comparison direction. Whole-tree
 /// equality rejects unknown fields even inside nested operands and verdicts.
-fn expressions(rule: Rule) -> Vec<Value> {
+fn expressions(rule: Rule, dialect: Dialect) -> Vec<Value> {
     let mut out = Vec::new();
     let mut test = |left: Value, op: &str, right: Value| {
         out.push(json!({"match":{"op":op,"left":left,"right":right}}));
@@ -68,11 +91,13 @@ fn expressions(rule: Rule) -> Vec<Value> {
                 "vpntransport.slice"
             };
             test(meta("skuid"), "==", json!(0));
-            test(
-                json!({"socket":{"key":"cgroupv2","level":1}}),
-                "==",
-                json!(slice),
-            );
+            let socket = match dialect {
+                Dialect::Structural => json!({"socket":{"key":"cgroupv2","level":1}}),
+                // Native JSON cannot prove the level. Only observe() can
+                // return this image, after checking the exact text witness.
+                Dialect::Native => json!({"socket":{"key":"cgroupv2"}}),
+            };
+            test(socket, "==", json!(slice));
         }
     }
     let destination = || field(if rule.v6 { "ip6" } else { "ip" }, "daddr");
@@ -92,11 +117,7 @@ fn expressions(rule: Rule) -> Vec<Value> {
             if rule.v6 {
                 test(destination(), "==", prefix(ALLOW6));
             }
-            test(
-                destination(),
-                "!=",
-                prefixes(if rule.v6 { DENY6 } else { DENY4 }),
-            );
+            test(destination(), "!=", denied(rule.v6, dialect));
         }
     }
     match rule.flow {
@@ -104,8 +125,12 @@ fn expressions(rule: Rule) -> Vec<Value> {
         Flow::Udp(port) => test(field("udp", "dport"), "==", json!(port)),
         Flow::SshReply => {
             test(field("tcp", "sport"), "==", json!(22));
-            test(json!({"ct":{"key":"direction"}}), "==", json!("reply"));
-            test(json!({"ct":{"key":"state"}}), "in", json!("established"));
+            let (reply, established) = match dialect {
+                Dialect::Structural => (json!("reply"), json!("established")),
+                Dialect::Native => (json!(1), json!(2)),
+            };
+            test(json!({"ct":{"key":"direction"}}), "==", reply);
+            test(json!({"ct":{"key":"state"}}), "in", established);
         }
         Flow::NeighbourDiscovery => {
             test(field("ip6", "hoplimit"), "==", json!(255));
@@ -124,12 +149,12 @@ fn expressions(rule: Rule) -> Vec<Value> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Timed {
-    val: u32,
+    val: Value,
     timeout: u64,
     expires: u64,
 }
 
-fn element(value: &Value) -> Result<Entry> {
+fn element(value: &Value, dialect: Dialect, index: Option<u32>) -> Result<Entry> {
     let obj = value.as_object().filter(|v| v.len() == 1).ok_or(FAILED)?;
     let raw = obj.get("elem").filter(|v| v.is_object()).ok_or(FAILED)?;
     let Timed {
@@ -137,6 +162,12 @@ fn element(value: &Value) -> Result<Entry> {
         timeout,
         expires,
     } = serde_json::from_value(raw.clone()).map_err(|_| FAILED)?;
+    let index = match dialect {
+        Dialect::Structural => u32::try_from(val.as_u64().ok_or(FAILED)?).map_err(|_| FAILED)?,
+        // A decimal string is unresolved, not evidence for a numeric grant.
+        Dialect::Native if val == TUNNEL => index.ok_or(FAILED)?,
+        _ => return Err(FAILED),
+    };
     // Installation only requests 1..8 whole seconds. The configured timeout,
     // never the decreasing expiry, must unambiguously identify both units.
     let (scale, rounding_ms) = match timeout {
@@ -144,20 +175,28 @@ fn element(value: &Value) -> Result<Entry> {
         1000..=8000 if timeout.is_multiple_of(1000) => (1, 20),
         _ => return Err(FAILED),
     };
-    if val <= 1 || expires == 0 || expires > timeout || (scale == 1 && expires <= rounding_ms) {
+    if index <= 1 || expires == 0 || expires > timeout || (scale == 1 && expires <= rounding_ms) {
         return Err(FAILED);
     }
     Ok(Entry {
-        index: val,
+        index,
         ttl_ms: timeout * scale,
         remaining_ms: expires * scale,
         rounding_ms,
     })
 }
 
-/// Read an inert image. Headerless images are useful for inspecting structural
-/// fixtures, but cannot establish a live baseline (see `closed`).
+/// Inert structural examples only, never a live baseline.
 pub fn parse(bytes: &[u8], links: Option<&Links>) -> Result<View> {
+    decode(bytes, links, Dialect::Structural, None)
+}
+
+fn decode(
+    bytes: &[u8],
+    links: Option<&Links>,
+    dialect: Dialect,
+    index: Option<u32>,
+) -> Result<View> {
     let mut data = unique_json(bytes).map_err(|_| FAILED)?;
     let root = data
         .as_object_mut()
@@ -226,7 +265,7 @@ pub fn parse(bytes: &[u8], links: Option<&Links>) -> Result<View> {
                 if let Some(elements) = obj.remove("elem") {
                     entry = match elements.as_array().ok_or(FAILED)?.as_slice() {
                         [] => None,
-                        [one] => Some(element(one)?),
+                        [one] => Some(element(one, dialect, index)?),
                         _ => return Err(FAILED),
                     };
                 }
@@ -236,7 +275,7 @@ pub fn parse(bytes: &[u8], links: Option<&Links>) -> Result<View> {
                 let rule = *expected.get(count).ok_or(FAILED)?;
                 let comment = format!("guard-{count}");
                 count += 1;
-                json!({"family":"inet","table":TABLE,"chain":"output","comment":comment,"expr":expressions(rule)})
+                json!({"family":"inet","table":TABLE,"chain":"output","comment":comment,"expr":expressions(rule, dialect)})
             }
             _ => return Err(FAILED),
         };
@@ -258,10 +297,87 @@ pub fn parse(bytes: &[u8], links: Option<&Links>) -> Result<View> {
     })
 }
 
-/// The sole installation barrier for the guard, worker reset and offline oracle.
+/// Legacy, single-image structural comparison for offline callers only.
 pub fn closed(bytes: &[u8], links: Option<&Links>) -> Result<View> {
     let view = parse(bytes, links)?;
     (view.identified && view.entry.is_none())
         .then_some(view)
         .ok_or(FAILED)
+}
+
+/// The live barrier. A full, ordered companion listing must be bracketed by
+/// two independently valid JSON readings of the same identified closed base.
+pub fn observe(
+    before: &[u8],
+    listing: &[u8],
+    after: &[u8],
+    links: Option<&Links>,
+    continuity: bool,
+) -> Result<View> {
+    bracket(before, listing, after, links, continuity, None)
+}
+
+/// Local evidence, not a wire request. The kernel key remains an ifindex.
+#[derive(Clone, Copy)]
+pub struct Identity {
+    pub expected_index: u32,
+    pub index_before: u32,
+    pub index_after: u32,
+}
+
+pub fn observe_lease(
+    before: &[u8],
+    listing: &[u8],
+    after: &[u8],
+    links: &Links,
+    continuity: bool,
+    identity: Identity,
+    elapsed_ms: u64,
+) -> Result<View> {
+    let index = identity.expected_index;
+    if !(2..=i32::MAX as u32).contains(&index)
+        || identity.index_before != index
+        || identity.index_after != index
+        || elapsed_ms >= WRITE_BUDGET
+    {
+        return Err(FAILED);
+    }
+    bracket(
+        before,
+        listing,
+        after,
+        Some(links),
+        continuity,
+        Some((index, elapsed_ms)),
+    )
+}
+
+fn bracket(
+    before: &[u8],
+    listing: &[u8],
+    after: &[u8],
+    links: Option<&Links>,
+    continuity: bool,
+    active: Option<(u32, u64)>,
+) -> Result<View> {
+    if !continuity {
+        return Err(FAILED);
+    }
+    let index = active.map(|(index, _)| index);
+    let first = decode(before, links, Dialect::Native, index)?;
+    let last = decode(after, links, Dialect::Native, index)?;
+    if !first.identified || !first.same_base(&last) {
+        return Err(FAILED);
+    }
+    match (active, first.entry, last.entry) {
+        (None, None, None) => (),
+        (Some((_, elapsed)), Some(a), Some(b))
+            if a.ttl_ms == b.ttl_ms
+                && a.rounding_ms == b.rounding_ms
+                && a.remaining_ms >= b.remaining_ms
+                && a.remaining_ms - b.remaining_ms <= elapsed + b.rounding_ms => {}
+        _ => return Err(FAILED),
+    }
+    listing::verify(listing, &last, first.entry)?;
+    Ok(last)
 }

@@ -22,13 +22,17 @@ build sandbox alone to isolate untrusted changes.
    crate graphs, including development and target-specific entries. Exercise
    the [architecture checker](architecture.md#source-map) and its negative
    controls and run the [evidence validator](qualification.md) self-test.
+   Run `python3 -IB qualification/adapter_test.py` for the independent
+   [lab assertions](../qualification/README.md#offline-assertions-and-private-replay)
+   with mocked helpers, synthetic paired observations and no privileges.
+   These Python tests are separate from the Rust totals.
 2. Build the three programs and test driver separately. Run all Cargo targets
    and uncached `//:fast_tests`. `ci/compare.py` matches every `tests/*.rs`
    against the queried suite, counts *passing Rust cases*, and requires the
    same unique case names **within each suite**. Check Cargo harness boundaries
    and Bazel log labels, not just totals. Empty integration suites, ignored or
    filtered cases, repeated suites, missing logs and mismatched totals fail.
-   Require the same counts as the evidence format (18 suites, 84 cases per
+   Require the same counts as the evidence format (21 suites, 109 cases per
    runner). Zero-case binary harnesses are
    not counted as tests. Add new integration files to `SUITES` and declare
    every included file and child executable in `BUILD.bazel`.

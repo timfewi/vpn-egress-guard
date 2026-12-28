@@ -9,6 +9,84 @@ nix eval --no-update-lock-file --raw .#qualification.x86_64-linux.drvPath
 nix eval --no-update-lock-file --json .#lib.x86_64-linux.labPolicy
 ```
 
+## Offline assertions and private replay
+
+From the repository root, use `python3 -IB qualification/adapter_test.py`.
+Public CI runs these portable tests separately from the Rust inventory. They
+exercise the guest's observation code with mocks and temporary in-memory
+records. No packets, privileges, real interface lookups, nft commands or VM.
+The Python checker does not run the product, its renderer or its simulator.
+
+Only in the disconnected lab described below, the driver collects the following:
+
+* A read-only check at each closed checkpoint. Compare the whole laboratory
+  policy in `tests/fixtures/closed.json`, not its synthetic handle numbers.
+  The bad-update check instead requires both unconditional drop chains and
+  **zero** rules. For each check read `nft -a -j -n list table inet vpn_guard`,
+  then `nft -a -n list table inet vpn_guard`, then repeat the JSON read. Match
+  ordered predicates, numeric conntrack values, IPv4 deny coverage, labels,
+  handles and exact level-one slice on the corresponding text rule. The
+  older single JSON example cannot demonstrate that missing level.
+* For the timed experiments only, acquire the writer lock with the socket,
+  worker and controller inactive. The helper inherits the lock. Install an
+  **integer** key, require the string `tailscale0` in both JSON images and
+  text, and require matching forward and reverse index lookups bracketing
+  the operation. Monitor link events through subsequent checks. A queued
+  event or error invalidates continuity. Confirm the timer still exists
+  after the rejected close and the wrong-route trial, not just at install.
+  During the active window repeat the full check with 50 ms between samples
+  and require a final active check before flushing.
+* After deliberate recreation, start a new observation interval. Require a
+  **different** current index, the old index absent from the interface list,
+  and the old decimal string as the sole JSON value (decimal text, possibly
+  quoted). Require the same stale element before and after the two wrong-index
+  probes. Only this negative accepts an unresolved value. Reuse, a remaining
+  name, expiry before a control or missing evidence fails the experiment.
+  The stale text spelling and identity behavior still need kernel confirmation.
+* Compare the original grant, both residuals and the intervening text timer
+  under the [unit and rounding limits](../docs/network-policy.md#independent-installation-barrier).
+  Intersect possible expiry intervals without renewal. Each command has a
+  150 ms budget, plus 150 ms to reap on failure. An unreaped child prevents
+  another write. Require a full sample within 2000 ms (exclusive), monotone
+  boot and awake clocks within 100 ms of each other's elapsed times and a
+  conservative end no later than origin + 10000 ms. The three-second test
+  delays submission by at least 1100 ms. The eight-second tests use submission
+  as origin. These are synthetic origins, **not** provider timestamps.
+
+The guest records one mode line (`boot`, `closed`, `expiry`, `changes` or
+`window`) then one JSON object per phase in a fresh mode-0600 `/run/lab-pair-*`
+file. Preserve the raw ASCII strings `before`, `listing` and `after` (each at
+most 512 KiB), continuity, clock pairs [boot, awake] in milliseconds and the
+lease or null. Each lease includes both [index, reverse name, absent old index
+or zero] observations. The driver copies these files before each shutdown to
+its **private** test output alongside synthetic pcaps. Do not send captures to
+shared stores, logs, source control or CI. Restrict access to the entire builder
+and its output, not just the guest files. Preserve originals and hashes under
+private custody. Incomplete runs or missing controls are failures.
+
+Review and sanitize a separate copy offline. Use the lab's public wiring.
+Replace private identifiers consistently across every view or construct an
+entirely synthetic case. Preserve types, ordering, associations, clock deltas,
+uncertainty and discrepancies. Never fill gaps or turn an incomplete record
+into evidence. From the same reviewed checkout, with `COPY` pointing to one
+such trace (newline terminated, at most 4 MiB per record), run:
+
+```sh
+python3 -IB qualification/adapter.py < "$COPY"
+```
+
+Zero prints `consistent lab record only:` and the mode. Other outcomes block
+review. The driver also checks separate subject and peer observations with
+`python3 -IB qualification/adapter.py packets` on a JSON map of
+`family/protocol/source-port` to [subject, peer] presence booleans. Require
+both sides for TCP and UDP controls (43000 through 43003) and initial UDP
+(43100 and 43101), neither for wrong route and index (43102 through 43105).
+The first family in each pair of trials is IPv4. Review the pcaps and the
+probe results separately. An empty capture is not a denial. Unlike the
+[single-image simulator](../docs/network-policy.md#independent-installation-barrier),
+trace replay checks both JSON samples and successive phases. Neither can prove
+the authenticity of recorded inputs, packet behavior or a live grant.
+
 ## Operator-only execution, outside the development environment
 
 Use a disposable x86_64-linux builder with KVM and `nixos-test`, private Nix

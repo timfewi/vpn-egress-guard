@@ -1,0 +1,71 @@
+{
+  "kind": "path_observation",
+  "snapshot": {
+    "links": [
+      {"ifindex":1,"ifname":"lo","link_type":"loopback","operstate":"UNKNOWN","flags":["LOOPBACK","UP","LOWER_UP"]},
+      {"ifindex":11,"ifname":"uplink0","link_type":"ether","operstate":"UP","flags":["BROADCAST","MULTICAST","UP","LOWER_UP"]},
+      {"ifindex":73,"ifname":"tailscale0","link_type":"none","operstate":"UNKNOWN","flags":["POINTOPOINT","MULTICAST","NOARP","UP","LOWER_UP"],"linkinfo":{"info_kind":"tun","info_data":{"type":"tun"}}}
+    ],
+    "resolver": "nameserver 100.100.100.100\n",
+    "4": {
+      "rules": [
+        {"priority":0,"src":"all","table":"local"},
+        {"priority":5210,"src":"all","fwmark":"0x80000","fwmask":"0xff0000","table":"main"},
+        {"priority":5230,"src":"all","fwmark":"0x80000","fwmask":"0xff0000","table":"default"},
+        {"priority":5250,"src":"all","fwmark":"0x80000","fwmask":"0xff0000","action":"unreachable"},
+        {"priority":5270,"src":"all","table":"52"},
+        {"priority":32766,"src":"all","table":"main"},
+        {"priority":32767,"src":"all","table":"default"}
+      ],
+      "routes": [
+        {"table":52,"dst":"default","dev":"tailscale0","scope":"link","flags":[]},
+        {"table":52,"dst":"100.100.100.100","dev":"tailscale0","scope":"link","flags":[]},
+        {"table":"main","dst":"default","dev":"uplink0","gateway":"198.51.100.1","protocol":"static","flags":[]},
+        {"table":"main","dst":"198.51.100.0/24","dev":"uplink0","scope":"link","prefsrc":"198.51.100.10","protocol":"kernel","flags":[]},
+        {"table":"local","dst":"127.0.0.0/8","dev":"lo","type":"local","scope":"host","prefsrc":"127.0.0.1","protocol":"kernel","flags":[]},
+        {"table":"local","dst":"127.0.0.1","dev":"lo","type":"local","scope":"host","prefsrc":"127.0.0.1","protocol":"kernel","flags":[]},
+        {"table":"local","dst":"127.255.255.255","dev":"lo","type":"broadcast","scope":"link","prefsrc":"127.0.0.1","protocol":"kernel","flags":[]},
+        {"table":"local","dst":"198.51.100.10","dev":"uplink0","type":"local","scope":"host","prefsrc":"198.51.100.10","protocol":"kernel","flags":[]},
+        {"table":"local","dst":"198.51.100.255","dev":"uplink0","type":"broadcast","scope":"link","prefsrc":"198.51.100.10","protocol":"kernel","flags":[]},
+        {"table":"local","dst":"100.72.4.5","dev":"tailscale0","type":"local","scope":"host","prefsrc":"100.72.4.5","protocol":"kernel","flags":[]}
+      ],
+      "lookups": [
+        {"uid":65534,"dst":"9.9.9.9","rows":[{"dst":"9.9.9.9","dev":"tailscale0","table":52,"prefsrc":"100.72.4.5","flags":[],"uid":65534,"cache":[]}]},
+        {"uid":65534,"dst":"100.100.100.100","rows":[{"dst":"100.100.100.100","dev":"tailscale0","table":52,"prefsrc":"100.72.4.5","flags":[],"uid":65534,"cache":[]}]},
+        {"uid":39801,"dst":"9.9.9.9","rows":[{"dst":"9.9.9.9","dev":"tailscale0","table":52,"prefsrc":"100.72.4.5","flags":[],"uid":39801,"cache":[]}]},
+        {"uid":39801,"dst":"100.100.100.100","rows":[{"dst":"100.100.100.100","dev":"tailscale0","table":52,"prefsrc":"100.72.4.5","flags":[],"uid":39801,"cache":[]}]}
+      ]
+    },
+    "6": {
+      "rules": [
+        {"priority":0,"src":"all","table":255},
+        {"priority":5210,"src":"all","fwmark":524288,"fwmask":16711680,"table":254},
+        {"priority":5230,"src":"all","fwmark":524288,"fwmask":16711680,"table":253},
+        {"priority":5250,"src":"all","fwmark":524288,"fwmask":16711680,"action":"unreachable"},
+        {"priority":5270,"src":"all","table":52},
+        {"priority":32766,"src":"all","table":254}
+      ],
+      "routes": [
+        {"table":52,"dst":"default","dev":"tailscale0","metric":1024,"pref":"medium","flags":[]},
+        {"table":52,"dst":"fd7a:115c:a1e0::53","dev":"tailscale0","metric":1024,"pref":"medium","flags":[]},
+        {"table":"main","dst":"default","dev":"uplink0","gateway":"fe80::9","protocol":"static","metric":1024,"pref":"medium","flags":[]},
+        {"table":"main","dst":"2001:db8:20::/64","dev":"uplink0","protocol":"kernel","metric":256,"pref":"medium","flags":[]},
+        {"table":"main","dst":"fe80::/64","dev":"uplink0","protocol":"kernel","metric":256,"pref":"medium","flags":[]},
+        {"table":"main","dst":"fe80::/64","dev":"tailscale0","protocol":"kernel","metric":256,"pref":"medium","flags":[]},
+        {"table":"local","dst":"::1","dev":"lo","type":"local","protocol":"kernel","metric":0,"pref":"medium","flags":[]},
+        {"table":"local","dst":"2001:db8:20::10","dev":"uplink0","type":"local","protocol":"kernel","metric":0,"pref":"medium","flags":[]},
+        {"table":"local","dst":"fd7a:115c:a1e0::45","dev":"tailscale0","type":"local","protocol":"kernel","metric":0,"pref":"medium","flags":[]},
+        {"table":"local","dst":"fe80::11","dev":"uplink0","type":"local","protocol":"kernel","metric":0,"pref":"medium","flags":[]},
+        {"table":"local","dst":"fe80::73","dev":"tailscale0","type":"local","protocol":"kernel","metric":0,"pref":"medium","flags":[]},
+        {"table":"local","dst":"ff00::/8","dev":"uplink0","type":"multicast","protocol":"kernel","metric":256,"pref":"medium","flags":[]},
+        {"table":"local","dst":"ff00::/8","dev":"tailscale0","type":"multicast","protocol":"kernel","metric":256,"pref":"medium","flags":[]}
+      ],
+      "lookups": [
+        {"uid":65534,"dst":"2620:fe::fe","rows":[{"dst":"2620:fe::fe","dev":"tailscale0","table":52,"prefsrc":"fd7a:115c:a1e0::45","flags":[],"from":"::","metric":1024,"pref":"medium"}]},
+        {"uid":65534,"dst":"fd7a:115c:a1e0::53","rows":[{"dst":"fd7a:115c:a1e0::53","dev":"tailscale0","table":52,"prefsrc":"fd7a:115c:a1e0::45","flags":[],"from":"::","metric":1024,"pref":"medium"}]},
+        {"uid":39801,"dst":"2620:fe::fe","rows":[{"dst":"2620:fe::fe","dev":"tailscale0","table":52,"prefsrc":"fd7a:115c:a1e0::45","flags":[],"from":"::","metric":1024,"pref":"medium"}]},
+        {"uid":39801,"dst":"fd7a:115c:a1e0::53","rows":[{"dst":"fd7a:115c:a1e0::53","dev":"tailscale0","table":52,"prefsrc":"fd7a:115c:a1e0::45","flags":[],"from":"::","metric":1024,"pref":"medium"}]}
+      ]
+    }
+  }
+}

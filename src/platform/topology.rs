@@ -42,21 +42,31 @@ pub(super) fn links(rows: &[Value]) -> Result<(u32, u32)> {
     let mut ids = BTreeSet::new();
     let mut device = |name: &str, kind: &str, flags: &[&str]| -> Result<u32> {
         let row = rows.iter().find(|r| r["ifname"] == name).ok_or(BAD)?;
+        fields(
+            row,
+            &[
+                "ifindex",
+                "ifname",
+                "link_type",
+                "operstate",
+                "flags",
+                "linkinfo",
+            ],
+        )?;
         let index = u32::try_from(row["ifindex"].as_u64().ok_or(BAD)?).map_err(|_| BAD)?;
         let actual = row["flags"].as_array().ok_or(BAD)?;
         require(
             ids.insert(index)
-                && index > 0
+                && (1..=i32::MAX as u32).contains(&index)
                 && (index == 1) == (name == "lo")
                 && row["link_type"] == kind
                 && actual.len() == flags.len()
                 && flags.iter().all(|f| actual.iter().any(|v| v == f))
-                && ["master", "link_netnsid", "link_index", "link"]
-                    .iter()
-                    .all(|k| row.get(*k).is_none())
                 && (row["operstate"] == "UP" || name != UPLINK && row["operstate"] == "UNKNOWN"),
         )?;
         if name == TUNNEL {
+            fields(&row["linkinfo"], &["info_kind", "info_data"])?;
+            fields(&row["linkinfo"]["info_data"], &["type"])?;
             require(
                 row["linkinfo"]["info_kind"] == "tun"
                     && row["linkinfo"]["info_data"]["type"] == "tun",
@@ -146,6 +156,9 @@ fn prefix(s: &str, v6: bool) -> Result<(IpAddr, u32)> {
 fn mesh(addr: IpAddr) -> bool {
     contains("100.64.0.0/10", addr) || contains("fd7a:115c:a1e0::/48", addr)
 }
+fn link_host(addr: IpAddr) -> bool {
+    contains("fe80::/64", addr) && !contains("fe80::/128", addr)
+}
 fn common(row: &Value) -> Result<()> {
     require(
         row.get("flags")
@@ -158,7 +171,36 @@ fn common(row: &Value) -> Result<()> {
     )
 }
 
-pub(super) fn routes(rows: &[Value], v6: bool, source: IpAddr) -> Result<IpAddr> {
+/// Valid only as part of the complete family proof in routes::family.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct Lookup {
+    pub source: IpAddr,
+    metric: Option<u32>,
+}
+impl Lookup {
+    fn agrees(self, row: &Value) -> bool {
+        self.metric
+            .is_none_or(|m| row["metric"] == m && row["pref"] == "medium")
+    }
+}
+
+pub(super) fn routes(
+    rows: &[Value],
+    target: IpAddr,
+    internet: Lookup,
+    dns: Lookup,
+) -> Result<IpAddr> {
+    let v6 = target.is_ipv6();
+    let source = internet.source;
+    require(source == dns.source && source.is_ipv6() == v6)?;
+    let resolver: IpAddr = if v6 { DNS6.into() } else { DNS4.into() };
+    let mut managed_dns = false;
+    let mut link_prefixes = BTreeSet::new();
+    let mut link_hosts = BTreeSet::new();
+    let mut link_addresses = BTreeSet::new();
+    let mut multicast = BTreeSet::new();
+    let mut loop_range = false;
+    let mut loop_broadcast = false;
     let mut seen = BTreeSet::new();
     let mut gateway = None;
     let mut managed = false;
@@ -175,6 +217,7 @@ pub(super) fn routes(rows: &[Value], v6: bool, source: IpAddr) -> Result<IpAddr>
             ],
         )?;
         common(row)?;
+        require(v6 || row.get("pref").is_none())?;
         let id = if row.get("table").is_some() {
             table(row)?
         } else {
@@ -186,17 +229,23 @@ pub(super) fn routes(rows: &[Value], v6: bool, source: IpAddr) -> Result<IpAddr>
         let unicast = optional(row, "type", &["unicast"]);
         let pref = row.get("prefsrc").map(|v| ip(v, v6)).transpose()?;
         if dst == "default" {
-            require(unicast && optional(row, "scope", &["global"]))?;
+            require(unicast)?;
             match (id, dev) {
                 (52, TUNNEL)
                     if !managed
+                        && internet.agrees(row)
+                        && (optional(row, "scope", &["global"])
+                            || (!v6 && row["scope"] == "link"))
                         && row.get("gateway").is_none()
                         && pref.is_none_or(|ip| ip == source) =>
                 {
                     managed = true
                 }
                 (254, UPLINK)
-                    if gateway.is_none() && row["protocol"] == "static" && pref.is_none() =>
+                    if gateway.is_none()
+                        && optional(row, "scope", &["global"])
+                        && row["protocol"] == "static"
+                        && pref.is_none() =>
                 {
                     let gw = ip(&row["gateway"], v6)?;
                     require(
@@ -204,7 +253,7 @@ pub(super) fn routes(rows: &[Value], v6: bool, source: IpAddr) -> Result<IpAddr>
                             && !gw.is_loopback()
                             && !gw.is_multicast()
                             && !mesh(gw)
-                            && (!v6 || contains("fe80::/10", gw)),
+                            && (!v6 || link_host(gw)),
                     )?;
                     gateway = Some(gw);
                 }
@@ -217,13 +266,20 @@ pub(super) fn routes(rows: &[Value], v6: bool, source: IpAddr) -> Result<IpAddr>
         let host = bits == if v6 { 128 } else { 32 };
         require(seen.insert((id, dev, addr, bits)) && !addr.is_unspecified())?;
         match (id, dev) {
-            (52, TUNNEL) => require(
-                unicast
-                    && mesh(addr)
-                    && bits >= if v6 { 48 } else { 10 }
-                    && pref.is_none_or(|a| a == source)
-                    && optional(row, "scope", &["link", "global"]),
-            )?,
+            (52, TUNNEL) => {
+                require(
+                    unicast
+                        && mesh(addr)
+                        && bits >= if v6 { 48 } else { 10 }
+                        && (!host || addr != source)
+                        && pref.is_none_or(|a| a == source)
+                        && optional(row, "scope", &["link", "global"]),
+                )?;
+                if host && addr == resolver {
+                    require(dns.agrees(row))?;
+                    managed_dns = true;
+                }
+            }
             (254, UPLINK)
                 if row["protocol"] == "kernel"
                     && unicast
@@ -236,7 +292,10 @@ pub(super) fn routes(rows: &[Value], v6: bool, source: IpAddr) -> Result<IpAddr>
                         && bits == if v6 { 64 } else { 24 },
                 )?;
                 if v6 && contains("fe80::/10", addr) {
-                    require(dst == "fe80::/64" && pref.is_none())?;
+                    require(
+                        dst == "fe80::/64" && pref.is_none() && optional(row, "scope", &["link"]),
+                    )?;
+                    link_prefixes.insert(dev);
                 } else {
                     connected.push((format!("{addr}/{bits}"), pref));
                 }
@@ -247,33 +306,56 @@ pub(super) fn routes(rows: &[Value], v6: bool, source: IpAddr) -> Result<IpAddr>
                     && unicast
                     && pref.is_none()
                     && row["protocol"] == "kernel"
-                    && optional(row, "scope", &["link"]) => {}
-            (255, "lo" | UPLINK | TUNNEL)
+                    && optional(row, "scope", &["link"]) =>
+            {
+                link_prefixes.insert(dev);
+            }
+            (255, UPLINK | TUNNEL)
                 if v6
+                    && row["protocol"] == "kernel"
                     && kind == "multicast"
                     && dst == "ff00::/8"
                     && pref.is_none()
-                    && optional(row, "scope", &["link"]) => {}
+                    && optional(row, "scope", &["link"]) =>
+            {
+                multicast.insert(dev);
+            }
             (255, "lo" | UPLINK)
-                if !v6 && kind == "broadcast" && host && optional(row, "scope", &["link"]) =>
+                if !v6
+                    && row["protocol"] == "kernel"
+                    && kind == "broadcast"
+                    && host
+                    && optional(row, "scope", &["link"]) =>
             {
                 if dev == "lo" {
+                    loop_broadcast |= dst == "127.255.255.255";
                     require(
                         matches!(dst, "127.0.0.0" | "127.255.255.255")
-                            && pref.is_none_or(|a| a.is_loopback()),
+                            && pref.is_none_or(|a| a == std::net::Ipv4Addr::LOCALHOST),
                     )?;
                 } else {
                     broadcasts.push((addr, pref));
                 }
             }
             (255, "lo" | UPLINK | TUNNEL)
-                if kind == "local" && optional(row, "scope", &["host"]) =>
+                if row["protocol"] == "kernel"
+                    && kind == "local"
+                    && optional(row, "scope", &["host"]) =>
             {
                 require(
                     !addr.is_multicast()
-                        && pref.is_none_or(|a| a == addr || (dev == "lo" && a.is_loopback())),
+                        && pref.is_none_or(|a| {
+                            if dev == "lo" && !v6 {
+                                a == std::net::Ipv4Addr::LOCALHOST
+                            } else {
+                                a == addr
+                            }
+                        }),
                 )?;
                 if v6 && contains("fe80::/10", addr) && dev != "lo" && host {
+                    require(
+                        link_host(addr) && link_hosts.insert(dev) && link_addresses.insert(addr),
+                    )?;
                     continue;
                 }
                 match dev {
@@ -281,7 +363,10 @@ pub(super) fn routes(rows: &[Value], v6: bool, source: IpAddr) -> Result<IpAddr>
                         && ((host
                             && (addr == std::net::Ipv4Addr::LOCALHOST
                                 || addr == std::net::Ipv6Addr::LOCALHOST))
-                            || dst == "127.0.0.0/8") => {}
+                            || dst == "127.0.0.0/8") =>
+                    {
+                        loop_range |= !host;
+                    }
                     TUNNEL if host && addr == source => (),
                     UPLINK if host && !addr.is_loopback() && !mesh(addr) && physical.is_none() => {
                         physical = Some(addr)
@@ -297,7 +382,26 @@ pub(super) fn routes(rows: &[Value], v6: bool, source: IpAddr) -> Result<IpAddr>
     }
     let gw = gateway.ok_or(BAD)?;
     let physical = physical.ok_or(BAD)?;
-    require(managed && local.len() == 3 && connected.len() == 1 && physical != gw)?;
+    // A public sentinel owned locally would hit priority 0 instead of 52.
+    require(physical != target && physical != gw && gw != target)?;
+    require(managed && managed_dns && local.len() == 3 && connected.len() == 1)?;
+    if v6 {
+        let both = BTreeSet::from([TUNNEL, UPLINK]);
+        require(
+            link_prefixes == both
+                && link_hosts == both
+                && multicast == both
+                && !link_addresses.contains(&gw),
+        )?;
+    } else {
+        require(
+            loop_range
+                && loop_broadcast
+                && broadcasts
+                    .iter()
+                    .any(|(addr, _)| matches!(addr,IpAddr::V4(a) if a.octets()[3] == 255)),
+        )?;
+    }
     let (range, pref) = &connected[0];
     for (addr, src) in broadcasts {
         require(
@@ -317,25 +421,40 @@ pub(super) fn routes(rows: &[Value], v6: bool, source: IpAddr) -> Result<IpAddr>
     Ok(gw)
 }
 
-pub(super) fn lookup(row: &Value, dst: IpAddr, uid: u32) -> Result<IpAddr> {
-    fields(
-        row,
-        &[
-            "type", "dst", "uid", "prefsrc", "table", "dev", "flags", "cache", "metric", "pref",
-        ],
-    )?;
-    common(row)?;
+pub(super) fn lookup(row: &Value, dst: IpAddr, uid: u32) -> Result<Lookup> {
+    let metric = if dst.is_ipv6() {
+        fields(
+            row,
+            &[
+                "type", "dst", "from", "uid", "prefsrc", "table", "dev", "flags", "metric", "pref",
+            ],
+        )?;
+        // iproute2 may omit the UID echo for an unspecified IPv6 source.
+        // Never invent an echo. The actual command and RPDB remain mandatory.
+        require(
+            row["from"] == "::"
+                && row["pref"] == "medium"
+                && row.get("uid").is_none_or(|v| v == uid),
+        )?;
+        Some(u32::try_from(row["metric"].as_u64().ok_or(BAD)?).map_err(|_| BAD)?)
+    } else {
+        fields(
+            row,
+            &[
+                "type", "dst", "uid", "prefsrc", "table", "dev", "flags", "cache",
+            ],
+        )?;
+        require(row["uid"] == uid && row["cache"].as_array().is_some_and(Vec::is_empty))?;
+        None
+    };
     require(
         row["dev"] == TUNNEL
             && table(row)? == 52
-            && row["uid"] == uid
+            && row["flags"].as_array().is_some_and(Vec::is_empty)
             && ip(&row["dst"], dst.is_ipv6())? == dst
-            && optional(row, "type", &["unicast"])
-            && row
-                .get("cache")
-                .is_none_or(|v| v.as_array().is_some_and(Vec::is_empty)),
+            && optional(row, "type", &["unicast"]),
     )?;
     let source = ip(&row["prefsrc"], dst.is_ipv6())?;
     require(mesh(source) && source != DNS4 && source != DNS6)?;
-    Ok(source)
+    Ok(Lookup { source, metric })
 }

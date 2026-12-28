@@ -1,43 +1,78 @@
 """Exclusive disposable kernel experiment, never controller authorization."""
 
-import fcntl
 import json
 from pathlib import Path
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 
+import adapter
+import capture
 from traffic import endpoint
-from wire import APP, LAN, run, routes, setup
+from wire import APP, LAN, routes, setup
+
+
+FLUSH = 'flush set inet vpn_guard lease\n'
 
 
 def now():
-    return time.clock_gettime_ns(time.CLOCK_BOOTTIME) // 1_000_000
+    return capture.clock()[0]
 
 
-def image():
-    data = subprocess.check_output(['nft', '-ajn', 'list', 'table', 'inet', 'vpn_guard'], timeout=2)
-    rows = json.loads(data)['nftables']
-    lease, = [r['set'] for r in rows if 'set' in r]
-    assert lease['name'] == 'lease' and lease['flags'] == ['timeout']
-    entries = lease.pop('elem', [])
-    return rows, entries
+class Experiment:
+    def __init__(self, mode, trace, policy):
+        self.trace = trace
+        self.policy = policy
+        self.nft = capture.Nft()
+        self.grant = None
+        self.readings = []
+        print(mode, file=trace, flush=True)
 
+    def observe(self, phase, monitor, seconds=None, oldest=None, flush=False):
+        start = capture.clock()
+        lease = None
+        if phase in ('install', 'audit', 'stale'):
+            if phase == 'install':
+                adapter.require(self.grant is None and type(seconds) is int and seconds in (3, 8))
+                index = socket.if_nametoindex('tailscale0')
+                self.grant = dict(index=index, seconds=seconds, submitted=start, oldest=oldest or start)
+            lease = self.grant.copy()
+            index = lease['index']
+            lease['pre'] = capture.identity(index, phase == 'stale')
+            adapter.require(capture.quiet(monitor))
+            if phase == 'install':
+                adapter.require(adapter.elapsed(lease['oldest'], start) + seconds * 1000 <= 8000)
+                adapter.require(adapter.elapsed(start, capture.clock()) < 2000)
+                self.nft.batch(f'add element inet vpn_guard lease {{ {index} timeout {seconds}s }}\n')
+        if flush:
+            self.nft.batch(FLUSH)
+        before = self.nft.listing(False)
+        listing = self.nft.listing(True)
+        after = self.nft.listing(False)
+        if lease:
+            lease['post'] = capture.identity(index, phase == 'stale')
+        record = dict(phase=phase, lease=lease, start=start, before=before, listing=listing,
+                      after=after, continuity=capture.quiet(monitor), end=capture.clock())
+        print(json.dumps(record), file=self.trace, flush=True)
+        previous = self.readings[-1][1] if self.readings else None
+        reading = adapter.check(record, self.policy, previous)
+        finish = capture.clock()
+        adapter.elapsed(reading.end, finish)
+        adapter.require(capture.quiet(monitor) and adapter.elapsed(start, finish) < 2000)
+        self.readings.append((phase, reading))
 
-def batch(text, success=True):
-    out = subprocess.run(['nft', '-f', '-'], input=text.encode(), timeout=2)
-    assert (out.returncode == 0) == success
-
-
-def grant(index, seconds):
-    batch(f'add element inet vpn_guard lease {{ {index} timeout {seconds}s }}\n')
-    _, entries = image()
-    element, = entries
-    row = element['elem']
-    assert row['val'] == index and row['timeout'] in (seconds, seconds * 1000)
-    assert 0 < row['expires'] <= row['timeout']
-    print('observed timer', row['timeout'], row['expires'], flush=True)
+    def close(self):
+        # Try the close even on loss of the observer, but never report an
+        # unconfirmed result. Nft refuses further work if reap is uncertain.
+        try:
+            monitor = capture.links()
+        except OSError:
+            self.nft.batch(FLUSH)
+            raise
+        with monitor:
+            self.observe('closed', monitor, flush=True)
 
 
 def echo(sock, token):
@@ -50,14 +85,15 @@ def echo(sock, token):
     return True
 
 
-def expiry(base, index):
-    start = now()
+def expiry(exp, monitor):
+    oldest = capture.clock()
+    start = oldest[0]
     wall_start = time.time_ns() // 1_000_000
     # Deliberately submit late. This measures a relative kernel timer, not
     # the controller's oldest provider observation or scheduling overhead.
     time.sleep(1.1)
-    submitted = now()
-    grant(index, 3)
+    exp.observe('install', monitor, seconds=3, oldest=oldest)
+    submitted = exp.grant['submitted'][0]
     effective = now()
     assert effective - submitted < 2000
     sockets = []
@@ -71,8 +107,9 @@ def expiry(base, index):
             sockets.append(sock)
     # A rejected transaction cannot count as close. The live element and
     # successful traffic after that rejection are both required evidence.
-    batch('flush set inet vpn_guard lease\nflush set inet vpn_guard absent\n', False)
-    assert image()[1] and all(echo(s, b'still-live') for s in sockets)
+    exp.nft.batch('flush set inet vpn_guard lease\nflush set inet vpn_guard absent\n', False)
+    exp.observe('audit', monitor)
+    assert all(echo(s, b'still-live') for s in sockets)
     last = now()
     detected = None
     while now() - start < 8000:
@@ -82,7 +119,7 @@ def expiry(base, index):
         last = now()
         time.sleep(0.035)
     assert detected is not None
-    assert image() == (base, [])
+    exp.observe('closed', monitor)
     confirmed = now()
     assert start < submitted <= effective <= last <= detected <= confirmed <= start + 10000
     assert 2700 <= last - submitted and confirmed - effective < 4000
@@ -99,8 +136,8 @@ def expiry(base, index):
         last_echo_ms=last, detected_ms=detected, confirmed_ms=confirmed)))
 
 
-def changes(index):
-    grant(index, 8)
+def changes(exp, monitor):
+    exp.observe('install', monitor, seconds=8)
     for i, addr in enumerate(APP):
         with endpoint(addr, 'udp') as sock:
             sock.bind(('::' if i else '0.0.0.0', 43100 + i))
@@ -114,46 +151,65 @@ def changes(index):
             sock.settimeout(0.25)
             sock.connect((addr, 8443))
             assert not echo(sock, b'wrong-route')
+    exp.observe('audit', monitor)
+    # Deliberately invalidate the old identity. A fresh event interval can
+    # witness an unresolved decimal index, never continuity of the live grant.
     setup('recreate', Path('/run/lab-wire').read_text())
-    assert image()[1], 'stale-index test missed active window'
-    for i, addr in enumerate(APP):
-        with endpoint(addr, 'udp') as sock:
-            sock.bind(('::' if i else '0.0.0.0', 43104 + i))
-            sock.settimeout(0.25)
-            sock.connect((addr, 8443))
-            assert not echo(sock, b'wrong-index')
-    assert image()[1]
+    with capture.links() as replacement:
+        exp.observe('stale', replacement)
+        for i, addr in enumerate(APP):
+            with endpoint(addr, 'udp') as sock:
+                sock.bind(('::' if i else '0.0.0.0', 43104 + i))
+                sock.settimeout(0.25)
+                sock.connect((addr, 8443))
+                assert not echo(sock, b'wrong-index')
+        exp.observe('stale', replacement)
 
 
-def kernel(mode):
+def kernel(mode, exp):
+    import fcntl
+
+    if mode in ('closed', 'boot'):
+        with capture.links() as monitor:
+            exp.observe(mode, monitor)
+        return
+    adapter.require(Path('/run/lab-wire').is_file())
     for name in ('vpn-controller.socket', 'vpn-controller.service', 'vpn-controller-worker.service'):
         assert subprocess.check_output(['systemctl', 'show', '-p', 'ActiveState', '--value', name],
                                        text=True, timeout=2).strip() == 'inactive'
-    with open('/run/vpn-guard.writer', 'rb') as fence:
+    with open('/run/vpn-guard.writer', 'rb') as fence, capture.links() as monitor:
         fcntl.flock(fence, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        base, entries = image()
-        assert not entries and len([r for r in base if 'rule' in r]) == 27
-        index = socket.if_nametoindex('tailscale0')
+        exp.nft = capture.Nft(fence)
+        exp.observe('closed', monitor)
         try:
             if mode == 'expiry':
-                expiry(base, index)
+                expiry(exp, monitor)
             elif mode == 'changes':
-                changes(index)
+                changes(exp, monitor)
             elif mode == 'window':
-                grant(index, 8)
-                run('touch /run/lab-window')
-                while not Path('/run/lab-finish').exists() and image()[1]:
+                exp.observe('install', monitor, seconds=8)
+                Path('/run/lab-window').touch()
+                while not Path('/run/lab-finish').exists():
+                    adapter.require(now() - exp.grant['submitted'][0] < 8000)
+                    exp.observe('audit', monitor)
                     time.sleep(0.05)
-                assert image()[1], 'active control ran beyond the timed window'
+                exp.observe('audit', monitor)
             else:
                 raise ValueError('unknown experiment')
         finally:
-            batch('flush set inet vpn_guard lease\n')
-            assert image() == (base, [])
-        if mode == 'window':
-            Path('/run/lab-ok').touch()
+            exp.close()
 
 
 if __name__ == '__main__':
-    assert Path('/etc/lab/kernel.py').is_file() and Path('/run/lab-wire').is_file()
-    kernel(sys.argv[1])
+    adapter.require(__debug__ and Path('/etc/lab/kernel.py').samefile(__file__)
+                    and Path('/run/current-system').is_dir())
+    mode, = sys.argv[1:]
+    adapter.require(mode in adapter.PHASES)
+    policy = adapter.decode(Path('/etc/lab/expected.json').read_bytes())['image']['nftables']
+    # Guest-private 0600 file, not stdout, the journal or a product input.
+    with tempfile.NamedTemporaryFile(mode='w', dir='/run', prefix='lab-pair-', delete=False) as trace:
+        exp = Experiment(mode, trace, policy)
+        kernel(mode, exp)
+        adapter.complete(mode, exp.readings)
+    if mode == 'window':
+        Path('/run/lab-ok').touch()

@@ -58,7 +58,12 @@ let
     text = key: pkgs.writeText "lab-${key}" content.${key};
   in {
     imports = [ module (import ../nix/fixture.nix input) ];
-    environment.etc."lab/kernel.py".source = ./kernel.py;
+    environment.etc = {
+      "lab/kernel.py".source = ./kernel.py;
+      "lab/capture.py".source = ./capture.py;
+      "lab/adapter.py".source = ./adapter.py;
+      "lab/expected.json".source = ../tests/fixtures/closed.json;
+    };
     system.activationScripts.labFiles = {
       deps = [ "etc" ];
       text = ''

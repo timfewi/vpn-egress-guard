@@ -77,7 +77,7 @@ connected physical IPv4 /24 and IPv6 /64, one static main gateway per family
 (IPv6 link local), local delivery and narrow mesh/link-local plumbing. No
 extra tables, noncanonical prefixes, nexthops, subnet or secondary defaults.
 
-The complete ordered routing-policy database in each family is:
+The complete ordered routing-policy database in each family is mandatory:
 
 | Priority | Selector | Result |
 | ---: | --- | --- |
@@ -91,11 +91,47 @@ The complete ordered routing-policy database in each family is:
 
 Marked service traffic is distinct from unmarked applications. Rule checks
 reject action/selector combinations, masks, extra rows or precedence changes
-that could invalidate that distinction. `ip route get` checks source, table,
-interface and UID for 65534 (representative ordinary app) and 39801 (verifier)
-to `9.9.9.9`, `2620:fe::fe` and **both** built-in DNS addresses. These local
-queries send no traffic. Each response is at most 512 KiB and 4096 rows.
-All UIDs must be free of policy-routing exceptions. A sample is not a trace
+that could invalidate that distinction. The only early bypass is marked.
+Neither unmarked UID can select another rule: after local delivery both must
+reach the managed table, which must cover the sentinel and resolver. A UID
+range, goto, extra table, different mark, unknown selector or changed priority
+invalidates that reasoning. All UIDs must be free of policy-routing exceptions.
+
+### Query and reply are different evidence
+
+A complete sample uses 13 read-only invocations of the fixed system `ip`:
+
+* One `-j -d link show`. Only `ifindex`, `ifname`, `link_type`, `operstate`,
+  `flags` and, on the tunnel alone, `linkinfo` (`info_kind: tun`,
+  `info_data: {type: tun}`) are reviewed. The constructed example models
+  **reduced** links. Unreviewed extra diagnostics in a full host dump are a
+  denial. Do not remove them from live evidence or mistake a replay for
+  compatibility with an actual device.
+* For each family F (`-4` or `-6`), `-j F rule show` and
+  `-j F route show table all`. No row filtering. Only the IPv4 managed
+  default can explicitly have link scope. Require a separate managed host
+  route to each DNS address, local kernel routes for loopback, physical and
+  TUN sources, IPv4 loopback /8 and the loopback and uplink broadcasts.
+  The TUN IPv6 source is a local /128 (often printed as the bare address),
+  not an additional main-table unicast route. Each non-loopback interface
+  needs its own kernel `fe80::/64` route, distinct local link-local host and
+  local `ff00::/8` multicast route. Neither address may be the gateway.
+  The physical source and gateway must not be the public lookup target.
+  A different prefix, absent link-local setup, extra source or additional
+  main TUN host route needs separate review and fails here.
+* Eight separate `-j F route get ADDRESS uid UID` calls: 65534 (representative
+  ordinary app) and 39801 (verifier) each to `9.9.9.9` and `100.100.100.100`,
+  and each to `2620:fe::fe` and `fd7a:115c:a1e0::53`. One row per request:
+  matching `dst`, `dev: tailscale0`, `table: 52`, the local mesh `prefsrc`,
+  empty `flags` and absent or unicast `type`. IPv4 must echo the requested
+  numeric `uid` and have empty `cache`. IPv6 instead requires `from: "::"`,
+  a numeric `metric` and `pref: medium` agreeing with the corresponding route.
+  Any UID echo must match. Never synthesize one. Absence only works in this
+  IPv6 dialect with both independent queries, agreement on source for both
+  destinations and the complete rules and tables above.
+
+These local queries send no traffic. Each response is at most 512 KiB and
+4096 rows. Failure to query either UID is not a fallback. A sample is not a trace
 of every flow. Privileged marks, forwarded traffic, containers, different
 network or mount namespaces, browser proxies, encrypted resolver overrides
 and alternative NSS views are outside that claim.
@@ -108,3 +144,20 @@ change invalidates the observation. Kernel liveness, real JSON spellings,
 resolver isolation during changes and the actual selected browser path still
 require isolated and real-provider observations. If any assumption differs,
 remain closed rather than adding permissive aliases.
+
+### Inert path replay
+
+Run `cargo run --locked --offline --quiet --example guard-sim < tests/fixtures/path.json`
+in the prepared shell. Expect `true`. Change the IPv6 `from` to a specific
+source, omit one UID query or add a selector and expect `false`. The bounded
+object has only `kind: "path_observation"` and `snapshot`. Supply `links`, a
+`resolver` string and family objects `4` and `6` with `rules`, `routes` and
+`lookups`. Each lookup has the requested `uid` and `dst`, plus unmodified
+`rows`. Order of queries is irrelevant, not rule precedence. The inert source
+consumes each tuple exactly once, with constant resolver metadata and a fixed
+non-nil event stamp. No part of this envelope is accepted over live IPC.
+
+Earlier synthetic responses put an IPv4-style UID echo on IPv6, omitted
+`from` and did not model the full local and connected routes. The corrected
+examples retain the original fault cases. `tests/native_routes.rs` records
+the actual argument vectors used by the shared sampler without invoking ip.
