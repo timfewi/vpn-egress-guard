@@ -10,6 +10,11 @@ rustPlatform.buildRustPackage {
   nativeBuildInputs = [ cmake perl ];
   cargoBuildFlags = [ "--bins" ];
   cargoTestFlags = [ "--tests" ];
+  # Match the locked aws-lc-sys source used by Cargo and Bazel. Keep the
+  # Nixpkgs system library settings intact for all other dependencies.
+  preBuild = ''
+    unset AWS_LC_SYS_USE_SYSTEM
+  '';
   postInstall = ''
     install -Dm644 LICENSE "$out/share/licenses/vpn-egress-guard/LICENSE"
   '';
