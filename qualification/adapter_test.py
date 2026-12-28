@@ -216,6 +216,27 @@ def text_elements(record, body):
 
 
 class PairTests(unittest.TestCase):
+    def test_dynamic_counts_are_bounded_and_can_lag_expiry(self):
+        record = pair('closed')
+        populate(record, 'before', [element(identifier=7)])
+        text_elements(record, 'fd00::1 . 1 . 7 expires 0s')
+        record['listing'] = record['listing'].replace('size 128', 'size 128\t# count 1')
+        for side, count in [('before', 2), ('after', 1)]:
+            data = json.loads(record[side])
+            named_set(data['nftables'], 'recovery6')['count'] = count
+            record[side] = json.dumps(data)
+        adapter.check(record, POLICY)
+        for count in (0, 129, -1, True, None, '1'):
+            data = json.loads(record['before'])
+            named_set(data['nftables'], 'recovery6')['count'] = count
+            self.reject(record | dict(before=json.dumps(data)))
+        for value in ('0', '129', '01', '-1', '1 extra', '1\t# count 1'):
+            self.reject(record | dict(listing=record['listing'].replace('# count 1', '# count ' + value)))
+        self.reject(record | dict(listing=record['listing'].replace('expires 0s }',
+                                  'expires 0s, fd00::1 . 2 . 8 expires 0s }')))
+        populate(record, 'after', [element(identifier=7), element(identifier=8)])
+        self.reject(record)
+
     def test_independent_witnesses(self):
         for separator in (', ', ',\n            '):
             record = pair()

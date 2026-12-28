@@ -260,6 +260,52 @@ fn churn_may_differ_in_all_three_readings_even_at_zero_whole_seconds() {
 }
 
 #[test]
+fn dynamic_set_counts_can_include_expired_entries_but_never_expand_capacity() {
+    let (_, mut first) = fixture();
+    let mut last = first.clone();
+    let set = named(&mut first, "set", "recovery4");
+    set["count"] = json!(2);
+    set["elem"] = json!([element("100.72.4.4", 45525, 123, 0)]);
+    // The kernel hides expired keys before reclaiming their allocation.
+    named(&mut last, "set", "recovery6")["count"] = json!(1);
+    let batch = with_text(4, "100.72.4.4 . 45525 . 123 expires 0s");
+    let counted = batch.replacen("size 128", "size 128\t# count 1", 1);
+    assert!(closed(&first, &counted, &last));
+    let empty = LISTING.replace("size 128", "size 128\t# count 2");
+    assert!(closed(&last, &empty, &first));
+    for bad in [
+        json!(0),
+        json!(129),
+        json!(-1),
+        json!(null),
+        json!("1"),
+        json!(true),
+    ] {
+        let mut changed = first.clone();
+        named(&mut changed, "set", "recovery4")["count"] = bad;
+        assert!(!closed(&changed, &counted, &last));
+        assert!(!closed(&last, &counted, &changed));
+    }
+    for suffix in ["0", "129", "01", "-1", "1 extra", "1\t# count 1"] {
+        let invalid = counted.replace("# count 1", &format!("# count {suffix}"));
+        assert!(!closed(&first, &invalid, &last));
+    }
+    let mut changed = first.clone();
+    named(&mut changed, "set", "lease")["count"] = json!(1);
+    assert!(!closed(&changed, &counted, &last));
+    let two = "100.72.4.4 . 45525 . 123 expires 0s, 100.72.4.4 . 45526 . 124 expires 1s";
+    let undercount = with_text(4, two).replacen("size 128", "size 128\t# count 1", 1);
+    assert!(!closed(&first, &undercount, &last));
+    let set = named(&mut first, "set", "recovery4");
+    set["count"] = json!(1);
+    set["elem"]
+        .as_array_mut()
+        .unwrap()
+        .push(element("100.72.4.4", 45526, 124, 1));
+    assert!(!closed(&first, &counted, &last));
+}
+
+#[test]
 fn invalid_witnesses_on_either_side_do_not_disappear_in_normalization() {
     let (_, image) = fixture();
     let one = element("fd00::7", 42, 7, 0);

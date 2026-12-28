@@ -168,10 +168,10 @@ pub(super) fn verify(bytes: &[u8], view: &View, first: Option<Entry>) -> Result<
             &mut lines,
             &format!("typeof {}", tuple(&set["type"]["typeof"])?),
         )?;
-        expect(&mut lines, &format!("size {}", set["size"]))?;
+        let count = recovery::size(lines.next().ok_or(FAILED)?)?;
         expect(&mut lines, "flags dynamic,timeout")?;
         expect(&mut lines, &format!("timeout {}s", set["timeout"]))?;
-        recovery::text(name, &mut lines)?;
+        recovery::text(name, &mut lines, count)?;
     }
     for chain in view.base.iter().filter_map(|row| row.get("chain")) {
         let name = chain["name"].as_str().ok_or(FAILED)?;

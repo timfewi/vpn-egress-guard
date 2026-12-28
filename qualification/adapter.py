@@ -106,6 +106,9 @@ def image(text, policy, boot):
                 entries = elements
             else:
                 observed.update(witnesses({'recovery4': 4, 'recovery6': 6}[name], elements))
+                # Expired keys disappear before the kernel reclaims their slots.
+                allocated = integer(actual[kind].pop('count', 128), 1, 128)
+                require(len(elements) <= allocated)
     exact(rows, expected)
     return rows, entries, observed
 
@@ -193,9 +196,15 @@ def listing(text, rows, timer):
         if name in handles:
             protocol = 'ip' if family == 4 else 'ip6'
             expected.extend([f'set {name} {{ # handle {handles[name]}',
-                             f'typeof {protocol} daddr . tcp sport . ct id',
-                             'size 128', 'flags dynamic,timeout', 'timeout 2s'])
-            observed.update(witness_listing(lines, expected, family))
+                             f'typeof {protocol} daddr . tcp sport . ct id'])
+            size = lines[len(expected)]
+            match = re.fullmatch(r'size 128(?:\t# count ([1-9][0-9]{0,2}))?', size)
+            require(match)
+            allocated = integer(int(match[1] or '128'), 1, 128)
+            expected.extend([size, 'flags dynamic,timeout', 'timeout 2s'])
+            keys = witness_listing(lines, expected, family)
+            require(len(keys) <= allocated)
+            observed.update(keys)
             expected.append('}')
     for item in rows:
         if 'chain' not in item:

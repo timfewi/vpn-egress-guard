@@ -176,8 +176,8 @@
         "peak_rss_kib": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
         "tree_kib": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
         "suites": {"const": 24},
-        "cargo_passed": {"const": 134},
-        "bazel_passed": {"const": 134},
+        "cargo_passed": {"const": 135},
+        "bazel_passed": {"const": 135},
         "skipped": {"const": 0},
         "sha256": {"$ref": "#/$defs/digest"},
         "members": {"$ref": "#/$defs/members"}

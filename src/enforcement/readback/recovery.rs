@@ -65,11 +65,22 @@ pub(super) fn reply(pair: Handshake) -> Value {
 // Typed equality catches duplicate keys with different IPv6 spellings.
 struct Sample {
     v6: bool,
+    limit: usize,
     seen: BTreeSet<(IpAddr, u16, u32)>,
 }
 
 impl Sample {
-    fn new(name: &str) -> Result<Self> {
+    fn new(name: &str, count: Option<u64>) -> Result<Self> {
+        // The kernel can retain expired allocations after hiding their keys.
+        // A sample's optional count bounds the visible keys in that sample
+        // only. It never proves a handshake or changes the application timer.
+        let limit = match count {
+            None => Handshake::CAPACITY,
+            Some(n) => usize::try_from(n).map_err(|_| FAILED)?,
+        };
+        if !(1..=Handshake::CAPACITY).contains(&limit) {
+            return Err(FAILED);
+        }
         let v6 = match name {
             "recovery4" => false,
             "recovery6" => true,
@@ -77,6 +88,7 @@ impl Sample {
         };
         Ok(Self {
             v6,
+            limit,
             seen: BTreeSet::new(),
         })
     }
@@ -85,7 +97,7 @@ impl Sample {
         let address: IpAddr = local.parse().map_err(|_| FAILED)?;
         let port = u16::try_from(port).map_err(|_| FAILED)?;
         let id = u32::try_from(id).map_err(|_| FAILED)?;
-        if self.seen.len() >= Handshake::CAPACITY
+        if self.seen.len() >= self.limit
             || self.v6 != address.is_ipv6()
             || port == 0
             || expires > Handshake::SECONDS
@@ -97,8 +109,9 @@ impl Sample {
     }
 }
 
-pub(super) fn elements(name: &str, items: &[Value]) -> Result<()> {
-    let mut sample = Sample::new(name)?;
+pub(super) fn elements(name: &str, items: &[Value], count: Option<Value>) -> Result<()> {
+    let count = count.map(|n| n.as_u64().ok_or(FAILED)).transpose()?;
+    let mut sample = Sample::new(name, count)?;
     for item in items {
         let elem = &item["elem"];
         let val = &elem["val"];
@@ -128,14 +141,29 @@ fn decimal(value: &str) -> Result<u64> {
     (n.to_string() == value).then_some(n).ok_or(FAILED)
 }
 
+pub(super) fn size(line: &str) -> Result<Option<u64>> {
+    let (size, count) = match line.split_once("\t# count ") {
+        Some((size, n)) => (size, Some(decimal(n)?)),
+        None => (line, None),
+    };
+    if size != format!("size {}", Handshake::CAPACITY) {
+        return Err(FAILED);
+    }
+    Ok(count)
+}
+
 /// A wrapped line must break after a comma, never inside a tuple. Consume
 /// both the optional element list and the set's closing brace.
-pub(super) fn text<'a>(name: &str, lines: &mut impl Iterator<Item = &'a str>) -> Result<()> {
+pub(super) fn text<'a>(
+    name: &str,
+    lines: &mut impl Iterator<Item = &'a str>,
+    count: Option<u64>,
+) -> Result<()> {
+    let mut sample = Sample::new(name, count)?;
     let mut line = lines.next().ok_or(FAILED)?;
     if line == "}" {
         return Ok(());
     }
-    let mut sample = Sample::new(name)?;
     line = line.strip_prefix("elements = { ").ok_or(FAILED)?;
     loop {
         let end = line.strip_suffix(" }");

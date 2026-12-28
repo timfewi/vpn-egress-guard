@@ -322,21 +322,24 @@ fn decode(
         } else {
             identified = false;
         }
-        if kind == "set"
-            && let Some(elements) = obj.remove("elem")
-        {
+        if kind == "set" {
             // Only lease entries may influence the worker's application timer.
             // Check every other set independently before omitting its contents.
-            let items = elements.as_array().ok_or(FAILED)?;
+            let elements = obj.remove("elem");
+            let items = match &elements {
+                Some(Value::Array(entries)) => entries.as_slice(),
+                Some(_) => return Err(FAILED),
+                None => &[],
+            };
             match required["set"]["name"].as_str() {
                 Some("lease") => {
-                    entry = match items.as_slice() {
+                    entry = match items {
                         [] => None,
                         [one] => Some(element(one, dialect, index)?),
                         _ => return Err(FAILED),
                     }
                 }
-                Some(name) => recovery::elements(name, items)?,
+                Some(name) => recovery::elements(name, items, obj.remove("count"))?,
                 None => return Err(FAILED),
             }
         }

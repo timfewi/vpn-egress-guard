@@ -177,6 +177,12 @@ requires an empty or absent lease element list. No identified baseline means no 
   capacity and 0 to 2 whole seconds remaining. Zero may mean a fraction of a
   second, never proof of a lease. Reject omitted expiry, extra fields or other
   units. Text may wrap after a comma. A table replacement destroys all old keys.
+* For these two recovery sets, nftables 1.1.7 can report an allocation
+  `count` in JSON and append a tab and `# count N` to the `size 128` line.
+  Expired entries may still occupy slots after their keys disappear.
+  Validate each reported count separately as an integer from 1 through 128
+  covering at least the visible entries. Never require counts to match
+  across samples or use them as evidence of a handshake or a lease.
 * For the application lease require exactly one named element
   in all three views on an active read, none on a closed read. Bind the name
   to a [worker-observed](worker.md) numeric index in 2 through INT_MAX.
