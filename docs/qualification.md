@@ -14,6 +14,7 @@ private `REPORT` **outside** the checkout. Verify their custody first.
 
 ```sh
 python3 -IB qualification/evidence.py --self-test
+python3 -IB qualification/adapter_test.py
 git rev-parse HEAD 'HEAD^{tree}'
 sha256sum Cargo.lock Cargo.Bazel.lock MODULE.bazel.lock flake.lock
 python3 -IB nix/bundle.py compare "$A" "$B"
@@ -40,6 +41,18 @@ relations that JSON Schema alone does not enforce. Invalid or missing input
 returns 1 with a fixed message and no values. Zero means **consistent only**.
 The self-test uses an internal synthetic context, covers an intact shape and
 removes and corrupts every required field. It emits no usable attestation.
+
+The separate [adapter suite](../qualification/README.md#offline-assertions-and-private-replay)
+exercises the lab's own readback, identity, clock and paired-capture checks
+without launching a guest or invoking network tools. It is not part of the
+21 Rust suites or their 109 passes per build. A consistent sanitized replay
+is **not** an operational report. No offline test satisfies a lab or hardware
+case. During the isolated lab keep the two original JSON observations, numeric
+listing, identity samples, event continuity and both clocks with each phase.
+Verify that the named interface maps to the submitted numeric key before and
+after each active check. Only the intentional stale-index denial can show its
+old decimal string, with that index independently confirmed absent and the
+replacement present. Check both packet witnesses and positive controls too.
 
 ## Collect the record
 

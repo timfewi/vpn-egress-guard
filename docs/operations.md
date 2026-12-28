@@ -47,11 +47,14 @@ python3 -IB nix/bundle.py inventory "$out/release.tar"
 nix flake check --offline --no-update-lock-file
 nix eval --offline --no-update-lock-file --raw .#qualification.x86_64-linux.drvPath
 python3 -IB qualification/evidence.py --self-test
+python3 -IB qualification/adapter_test.py
 ```
 
-Both synthetic replays should return `true` for the closed table and path. No grant is
-requested. The derivation path means **evaluation only**. Never build that
-placeholder as a qualification run. Record revision, tools, complete logs,
+Both synthetic replays should return `true` for the structural closed table
+and path. The Python suite checks paired listings, timers and packet controls
+using synthetic inputs only. No grant is requested. The derivation path means
+**evaluation only**. Never build that placeholder as a qualification run.
+Record revision, tools, complete logs,
 all 16 member digests including the manifest, and whole-tar SHA-256 privately.
 A local rebuild or two copies from one cache are not independent builds.
 
@@ -68,7 +71,13 @@ A local rebuild or two copies from one cache are not independent builds.
    with `TAR`, `REVIEW`, `PREVIOUS_TAR`, `PREVIOUS_REVIEW`. Use lab policy
    identities, not host secrets. Record positive controls before denials and
    both ends of each flow. A synthetic wire or absent provider cannot prove
-   a live grant. Never attach a privileged runner to unreviewed changes.
+   a live grant. Keep [raw pairs and sanitized replays](../qualification/README.md#offline-assertions-and-private-replay)
+   separate. The lab provider is inert. Only with the socket, controller
+   and worker stopped may the lab hold the writer fence and install a test
+   element. This is not a provider verification. Require the exact
+   live name and both index mappings. The deliberately unresolved old index
+   after recreation is a denial test only. Never attach a privileged runner
+   to unreviewed changes.
 3. With authorization, the host and provider owners separately qualify the
    exact bytes, all helper closures, generated units and **real** root-owned
    policy. Require the [host prerequisites](recovery.md), independent console,

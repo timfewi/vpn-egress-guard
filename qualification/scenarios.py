@@ -41,13 +41,19 @@ def pid(node, unit):
     return value
 
 
-def image(node, rules=27):
-    rows = json.loads(sh(node, 'nft -ajn list table inet vpn_guard'))['nftables']
-    assert {r['chain']['hook']: r['chain']['policy'] for r in rows if 'chain' in r} == {
-        'output': 'drop', 'forward': 'drop'}
-    assert len([r for r in rows if 'rule' in r]) == rules
-    lease, = [r['set'] for r in rows if 'set' in r]
-    assert lease['name'] == 'lease' and not lease.get('elem')
+def image(node, boot_only=False):
+    # Read-only even with the worker running. Require the complete lab policy
+    # or the unconditional boot barrier, not a count from a single listing.
+    sh(node, 'PYTHONPATH=/etc/lab ' + KERNEL + ('boot' if boot_only else 'closed'))
+
+
+def retain_pairs(node, phase):
+    # Like the pcaps, only from synthetic guests to the private test output.
+    files = sh(node, 'cd /run && printf "%s\\n" lab-pair-*').splitlines()
+    assert files
+    for name in files:
+        assert name.startswith('lab-pair-') and name[9:].replace('_', '').isalnum()
+        node.copy_from_vm('/run/' + name, f'synthetic-{phase}-{name}')
 
 
 def locked(node):
@@ -242,6 +248,15 @@ def faults():
     locked(dut)
 
 
+def pair_observations(pairs, source, family, proto):
+    app = FAMILIES[family][0]
+    version = 6 if family else 4
+    flow = f'{proto} src port {source} and dst port 8443'
+    if source < 43102:
+        flow += f' and dst host {app}'
+    pairs[f'{version}/{proto}/{source}'] = [observed(dut, 'subject', flow), observed(peer, 'peer', flow)]
+
+
 def kernel_only():
     sh(dut, f'systemctl stop {SOCKET} {CONTROL} {WORKER}')
     image(dut)
@@ -257,15 +272,18 @@ def kernel_only():
     assert sample['submission_ms'] <= sample['last_packet_by_ms'] <= sample['oldest_ms'] + 10000
     assert sample['last_packet_by_ms'] <= sample['confirmed_ms'] + 6
     print('kernel-only clock measurements', sample)
-    for source in range(43000, 43004):
-        for machine, tag in [(dut, 'subject'), (peer, 'peer')]:
-            assert observed(machine, tag, f'src port {source} and dst port 8443')
+    pairs = {}
+    for i in range(len(FAMILIES)):
+        for j, proto in enumerate(('tcp', 'udp')):
+            pair_observations(pairs, 43000 + 2*i + j, i, proto)
+    assert all(all(sides) for sides in pairs.values())
     for app, *_ in FAMILIES:
         probe(dut, 'subject', app, 'tcp', 8443, APP, False)
     sh(dut, 'PYTHONPATH=/etc/lab ' + KERNEL + 'changes')
-    for source in range(43100, 43106):
-        for machine, tag in [(dut, 'subject'), (peer, 'peer')]:
-            assert observed(machine, tag, f'udp src port {source} and dst port 8443') == (source < 43102)
+    for base in (43100, 43102, 43104):
+        for i in range(len(FAMILIES)):
+            pair_observations(pairs, base + i, i, 'udp')
+    sh(dut, f'printf %s {quote(json.dumps(pairs))} | {PYTHON}/etc/lab/adapter.py packets')
     for app, dns, _, _, lan, other, *_ in FAMILIES:
         # Avoid drawing conclusions if the lease expired during an assertion.
         sh(dut, RUN + '--unit=lab-window --property=RuntimeMaxSec=12 '
@@ -339,12 +357,14 @@ try:
         finish(dut, 'subject')
     with subtest('cold restart with missing profile and locked recovery'):
         assert sh(dut, 'vpnctl lock') == 'ok'
+        retain_pairs(dut, 'subject')
         sh(dut, 'touch /var/lib/lab-no-profile && sync')
         dut.shutdown()
         boot(dut, candidate_package, missing=True)
         sh(dut, 'test ! -e /etc/vpn-egress-guard/profile.toml')
         wire(dut, 'subject')
         recovery(dut, 'missing-ssh', controller=False)
+        retain_pairs(dut, 'missing')
         sh(dut, 'mv /var/lib/lab-no-profile /var/lib/lab-bad-update && sync')
         dut.shutdown()
     with subtest('bad update cannot start producers, independent console rollback'):
@@ -353,13 +373,15 @@ try:
         dut.wait_until_succeeds('systemctl is-failed vpn-controller-guard', timeout=LIMIT)
         for unit in (*PRODUCERS, WORKER, CONTROL):
             dut.fail(f'systemctl is-active {unit}', timeout=LIMIT)
-        image(dut, 0)
+        image(dut, boot_only=True)
+        retain_pairs(dut, 'bad-update')
         dut.shutdown()
         assert candidate_package != previous_package
         boot(fallback, previous_package)
         wire(fallback, 'subject')
         recovery(fallback, 'fallback-ssh')
         locked(fallback)
+        retain_pairs(fallback, 'fallback')
         finish(peer, 'peer')
 finally:
     # Serial consoles and QEMU remain available without any IP path.
