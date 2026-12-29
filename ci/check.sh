@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Run inside the repository's Nix shell, from its root.
 set -euo pipefail
-[[ $(bazel --version) == "bazel $(<.bazelversion)" ]]
+# Nixpkgs labels its build of the release source with this suffix.
+[[ $(bazel --version) == "bazel $(<.bazelversion)- (@non-git)" ]]
 unset CARGO_BAZEL_REPIN REPIN
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
