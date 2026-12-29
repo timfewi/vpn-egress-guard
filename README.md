@@ -1,125 +1,82 @@
 # VPN Egress Guard
 
 [![Public checks](https://github.com/timfewi/vpn-egress-guard/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/timfewi/vpn-egress-guard/actions/workflows/ci.yml)
-[Start here](#try-it-offline) · [vpnctl commands](#vpnctl-command-guide) · [Use an agent](#work-with-a-coding-agent) · [Architecture](docs/architecture.md) · [Threat model](docs/threat-model.md) · [Contributing](CONTRIBUTING.md) · [PolyForm Noncommercial 1.0.0](#license)
 
-How can you tell whether your traffic is leaving through the Mullvad exit
-you selected in Tailscale? VPN Egress Guard checks the exit identity, routes,
-public IPv4 and IPv6 addresses, and DNS. It uses nftables to limit outbound
-access to short periods while those checks agree.
+Is your traffic really leaving through the Mullvad exit you selected in
+Tailscale? VPN Egress Guard checks the exit identity, routes, public IPv4 and
+IPv6 addresses, and DNS. Its nftables firewall lets applications out only for
+short periods while all of these checks agree.
 
-**Start with `vpnctl`**, the command-line tool for VPN Egress Guard. You can
-validate a profile and explore exit checks on x86_64 Linux without starting
-a service. This guide uses Nix to provide the build tools. You do not need
-NixOS for the walkthrough.
+> [!WARNING]
+> The guard is experimental and disabled by default. Provider approval and
+> host qualification are still pending. The offline walkthrough below is safe
+> to run: it needs no VPN, root access or firewall changes.
 
-> [!TIP]
-> **Try it without touching your network.**
-> Explore VPN exit verification, DNS checks and firewall policies with the built-in offline simulator. No VPN subscription, root access or firewall changes required.
+[Try it](#try-it-offline) · [Commands](#vpnctl-commands) · [How it works](#how-it-works) · [Limits](#limits-and-privacy) · [Contributing](CONTRIBUTING.md) · [Documentation](#documentation)
 
 ## Try it offline
 
-You'll use `vpnctl` to see how DNS and time affect an exit check, then
-inspect a simulated firewall. All observations come from example files.
-
-### 1. Open the development shell
-
-Use a non-root account on x86_64 Linux with Git and Nix. Enable the
-`flakes` and `nix-command` features in Nix. The first build needs internet
-access to download dependencies and may take a while to compile Bazel.
+You need x86_64 Linux, a non-root account, Git, [`just`](https://just.systems)
+and Nix with the `flakes` and `nix-command` features. NixOS is not required.
+If you don't have `just`, run `nix develop` in the checkout first. That shell
+includes it.
 
 ```sh
 git clone https://github.com/timfewi/vpn-egress-guard.git
 cd vpn-egress-guard
-nix develop --no-update-lock-file
-```
-
-The shell includes Rust, Bazel and `just`. Run the remaining commands from
-the repository root in this shell. If you already cloned the project, start
-with the `nix develop` command.
-
-### 2. Build and run `vpnctl`
-
-```sh
 just build
-target/debug/vpnctl --help
 ```
 
-The help output lists the available commands. Use `target/debug/vpnctl`
-throughout this guide so you run the binary you just built.
-
-### 3. Validate a profile and explain an exit check
-
-Pass the [example profile](examples/profile.example.toml) and the
-[sample observations](examples/evidence.json) to the two offline commands.
+The first build downloads the toolchain and can take a while. Then check the
+[example profile](examples/profile.example.toml) and a set of
+[sample observations](examples/evidence.json).
 
 ```sh
-target/debug/vpnctl profile validate --offline examples/profile.example.toml
-target/debug/vpnctl explain --offline examples/evidence.json
+just vpnctl profile validate --offline examples/profile.example.toml
+just vpnctl explain --offline examples/evidence.json
 ```
 
-You should see `valid` for the profile and `ready` for the observations.
-Open the JSON file and look at `dns` and `age_ms`. The DNS check passed,
-and the observations are 9,999 milliseconds old.
-
-### 4. Change one observation at a time
-
-What happens if the IP addresses still match but DNS verification fails?
-Try it in a temporary copy. Then start again from the original sample and
-age the observations by one millisecond.
+This prints `valid` and `ready`. Now let the DNS check fail:
 
 ```sh
-sample=$(mktemp)
-sed 's/"dns": true/"dns": false/' examples/evidence.json > "$sample"
-target/debug/vpnctl explain --offline "$sample"
-
-sed 's/9999/10000/' examples/evidence.json > "$sample"
-target/debug/vpnctl explain --offline "$sample"
-rm -- "$sample"
+sed 's/"dns": true/"dns": false/' examples/evidence.json > target/dns-failed.json
+just vpnctl explain --offline target/dns-failed.json
 ```
 
-| DNS check | Age | Verdict | Why |
-| --- | ---: | --- | --- |
-| Passed | 9,999 ms | `ready` | All checks agree and the observations are fresh. |
-| Failed | 9,999 ms | `locked` | Matching addresses alone are insufficient. |
-| Passed | 10,000 ms | `locked` | The observations have expired. |
+The verdict changes to `locked`, although the IP addresses still match. The
+same happens if you raise `age_ms` from 9999 to 10000, because the observations
+have then expired. An offline verdict only explains the rules. It never
+authorizes traffic.
 
-Both `ready` and `locked` are successful explanations. Read the verdict
-even when the command exits with code zero. **An offline verdict cannot
-authorize traffic.** Even at 9,999 ms a live worker may have too little
-time left to apply and verify a grant safely.
+Finally, run `just demo`. It compares a
+[sample firewall snapshot](tests/fixtures/closed.json) with the rules expected
+while applications are blocked and prints `true`. Your own firewall is neither
+read nor changed.
 
-### 5. Check the closed firewall policy with `guard-sim`
+## vpnctl commands
 
-```sh
-just demo
-```
+From the checkout, put `just` in front of each command.
 
-Look for **`true`** on the last line. The simulator compared a
-[synthetic nftables snapshot](tests/fixtures/closed.json) with the rules
-expected when ordinary application traffic is blocked. Your own firewall
-was never queried or changed.
+| Command | What it does |
+| --- | --- |
+| `vpnctl --help` | Lists all commands. |
+| `vpnctl profile validate --offline FILE` | Checks a TOML profile. |
+| `vpnctl explain --offline FILE` | Prints `ready` or `locked` for sample observations. |
+| `vpnctl status --export` | Prints the state as JSON for apps and scripts, or `unknown` without a fresh, trusted status file. |
 
-Run `exit` to leave the shell when you're done.
+The remaining commands need a running controller. Operators can use all of
+them. Observers can use `status` and `watch` and see only the state.
 
-## vpnctl command guide
+| Command | What it does |
+| --- | --- |
+| `vpnctl status` | Shows the exit, its checks and why traffic is blocked. |
+| `vpnctl watch` | Keeps that view up to date until you press `q`. |
+| `vpnctl list [TEXT]` | Lists exits that start with or contain the text. |
+| `vpnctl select` | Searches for an exit. `select auto`, `select NAME` and `select HANDLE` skip the search. |
+| `vpnctl verify` | Checks the current choice now. |
+| `vpnctl lock` | Blocks traffic until the next `select` or `verify`. |
 
-The table uses `vpnctl` as shorthand for the executable. Only the first
-three rows are needed for the walkthrough.
-
-| Command | What it does | What it needs |
-| --- | --- | --- |
-| `vpnctl --help` | Lists command syntax. | The CLI alone |
-| `vpnctl profile validate --offline FILE` | Checks a TOML profile. | A local profile |
-| `vpnctl explain --offline FILE` | Prints `ready` or `locked` for supplied observations. | A local JSON file |
-| `vpnctl status --export` | Reads a redacted JSON summary without opening the control socket. | A fresh, trusted status file for a known state |
-| `vpnctl status` | Shows the exit, its checks and why traffic is blocked. Observers see only the state. | A running controller and observer or operator access |
-| `vpnctl watch` | Keeps the same view up to date until you press `q`. | A terminal, a running controller and observer or operator access |
-| `vpnctl list [TEXT]` | Lists exits, optionally only those that start with or contain the text. | A running controller and operator access |
-| `vpnctl select` | Opens a search. `select auto`, `select NAME` and `select HANDLE` skip it. | A terminal for the search, a running controller and operator access |
-| `vpnctl verify`, `lock` | Checks the current choice now, or blocks traffic until the next choice. | A running controller and operator access |
-
-While a check fails, the readable view names the cause and the next attempt:
+When a check fails, `vpnctl status` names the reason and the next attempt:
 
 ```text
 VPN  LOCKED
@@ -135,104 +92,82 @@ VPN  LOCKED
   Next         Checking again in 2s
 ```
 
-A round stops at its first failure. `--` marks a check that did not finish.
-Redirected output keeps its short form for scripts, and `--json` its schema.
+`--` marks a check that did not finish because another one failed first. See
+the [status guide](docs/status.md) for permissions and output formats.
 
-For an app or dashboard, use `vpnctl status --export`. If the summary is
-missing, stale or untrusted, the CLI prints `{"state":"unknown"}`. This is
-expected on a fresh checkout. The offline examples never populate that
-file. See the [status and permissions guide](docs/status.md) for details.
+## How it works
+
+1. `vpn-egress-guard-init` installs a default-drop policy before networking
+   starts.
+2. `vpn-egress-guard-daemon` selects an exit and checks the path. Tailscale
+   operates the tunnel.
+3. A separate network worker validates the result again, opens the firewall
+   briefly and reads the rules back from the kernel.
+4. The controller aims to repeat the checks every three seconds. Access is
+   designed to expire within ten seconds of the start of the oldest observation.
+
+In **auto** mode, the default, the controller reconnects by itself after a
+start, a network change or a failed check. In **manual** mode it waits for a
+command. `vpnctl lock` holds in both modes, even across a restart. If the
+worker is unavailable, enforcement is **unknown**, not locked.
+
+Read more about the [modes](docs/profile.md#automatic-and-manual-mode), the
+[network policy](docs/network-policy.md) and the [worker](docs/worker.md).
+
+## Limits and privacy
+
+- **No anonymity guarantee.** Traffic can pass through a changed exit until
+  the next check detects it.
+- **Checks contact third parties.** They reach Mullvad and ipify even while
+  applications are blocked, at a target rate of about 220 HTTPS requests per
+  minute plus DNS lookups. These can be correlated. Read the
+  [privacy analysis](docs/privacy.md) first.
+- **Paid VPN access.** Live use needs
+  [Tailscale's Mullvad add-on](https://tailscale.com/docs/features/exit-nodes/mullvad-exit-nodes),
+  which is purchased separately.
+- **Narrow target.** The evaluation covers one NixOS network namespace on
+  x86_64 Linux with systemd, nftables and Unix peer pidfds. Other
+  architectures, containers, alternate namespaces, sleep and competing
+  firewall managers are outside the tested scope.
+- **No general exceptions.** Neither profile opens the LAN, direct Internet
+  access, forwarding or captive portals.
+
+Two network profiles exist. **Static** is the default and uses
+systemd-networkd, a tested console and a narrow SSH reply path.
+**[DHCP](docs/installation.md#experimental-dhcp-evaluation)** is experimental
+and unqualified. It uses one NetworkManager interface, needs local console
+access with OpenSSH disabled, and lets verified applications reach devices in
+the same tailnet.
 
 ## Work with a coding agent
 
-Open the cloned repository in your coding agent. If it supports project
-skills, invoke `$vpn-egress-guard`. Otherwise, ask it to read the
-[skill instructions](.agents/skills/vpn-egress-guard/SKILL.md) directly.
-Give it access to the target project if you want it to edit another app.
+Open the checkout in your agent and invoke the `$vpn-egress-guard` skill. If
+your agent has no project skills, ask it to read the
+[skill instructions](.agents/skills/vpn-egress-guard/SKILL.md). The skill stays
+offline and needs no live credentials. Example prompts:
 
-Start with one of these prompts.
+- “Use $vpn-egress-guard to build vpnctl, validate the example profile and explain why a failed DNS check returns locked.”
+- “Use $vpn-egress-guard to add a read-only status indicator using vpnctl status --export. Test ready, locked and unknown with synthetic data.”
+- “Use $vpn-egress-guard to import the module in my NixOS configuration, keep it disabled and evaluate the result without switching.”
 
-- **Try vpnctl on Linux** — “Use $vpn-egress-guard to build vpnctl, validate the example profile and explain why both changed samples return locked.”
-- **Add a status indicator** — “Use $vpn-egress-guard to add a read-only status indicator using vpnctl status --export. Test ready, locked and unknown with synthetic data.”
-- **Optional for NixOS users** — “Use $vpn-egress-guard to import the module in my NixOS configuration, keep it disabled and evaluate the result without switching.”
-
-The skill keeps the walkthrough offline and separates development from
-host activation. No live credentials are needed.
-
-## How access is controlled
-
-| Component | Responsibility |
-| --- | --- |
-| `vpn-egress-guard-init` | Installs a default-drop policy before networking starts. |
-| `vpn-egress-guard-daemon` | Accepts authenticated local commands, selects an exit and checks the path. Tailscale operates the tunnel. |
-| Network worker | Independently validates the request, updates nftables and reads the rules back from the kernel. |
-| `vpnctl` | Validates offline examples and sends operator requests to the controller. |
-
-A new selection requires confirmed closure. In the default **auto** mode the
-controller selects and verifies by itself after a start, a network change or a
-failed check. In **manual** mode it waits for an operator command. `vpnctl lock`
-stays locked in both modes, even across a restart. Reading status never renews
-a grant. See [profile modes](docs/profile.md#automatic-and-manual-mode).
-If the worker is unavailable, enforcement is **unknown**.
-
-The controller aims to recheck every three seconds. Traffic can pass through
-a changed exit before the next check detects it. The design requires grants
-to expire within ten seconds of the **oldest observation's start**, assuming
-an intact, qualified base policy and timer. See the [network policy](docs/network-policy.md)
-and [network writer](docs/worker.md) for the enforcement details.
-
-## Live operation and privacy
-
-The guard is experimental and disabled by default. The supported provider is [Tailscale's paid Mullvad add-on](https://tailscale.com/docs/features/exit-nodes/mullvad-exit-nodes).
-VPN access is purchased separately. Provider approval and host qualification
-are still pending.
-
-Verification contacts Mullvad and ipify even while ordinary applications
-are blocked. At the target interval, full rounds would send about **220 HTTPS
-requests per minute** plus DNS lookups. Addresses, timing and random challenge
-names can be correlated. Read the [privacy analysis](docs/privacy.md) before
-considering live checks. The guard cannot guarantee anonymity.
-
-The evaluation target is a single NixOS network namespace with systemd,
-nftables and Unix peer pidfds on x86_64 Linux. Other architectures,
-containers, alternate namespaces, sleep and competing firewall managers are
-outside the tested scope. Neither profile grants general access to the LAN,
-direct Internet traffic, forwarding or captive portals.
-
-Choose the profile by network configuration and recovery requirements.
-
-* **Static** (default) uses systemd-networkd, a tested console and a narrow
-  SSH reply path.
-* **[DHCP](docs/installation.md#experimental-dhcp-evaluation)** uses one
-  NetworkManager interface and requires local console access with OpenSSH
-  disabled. Verified applications can also reach devices in the same tailnet.
-  This profile is experimental and remains unqualified.
-
-## Development and review
-
-Run `just` to list the [development commands](CONTRIBUTING.md#development-shortcuts).
-Use `just check` for formatting, dependency pins and architecture checks.
-`just test` runs Cargo tests and `just bazel-test` runs the Bazel suites.
-`just ci` runs the [complete workflow](docs/ci.md), which compares 25 suites
-and 166 cases per runner.
+## Documentation
 
 | Goal | Start here |
 | --- | --- |
-| Understand the design | [Source map](docs/architecture.md#source-map) · [Threat model](docs/threat-model.md) · [Build inputs](docs/build.md) |
+| Change the code | [Contributing](CONTRIBUTING.md) · [Build inputs](docs/build.md) · [CI](docs/ci.md) |
+| Understand the design | [Architecture](docs/architecture.md) · [Threat model](docs/threat-model.md) |
 | Interpret a result | [Profile](docs/profile.md) · [Status protocol](docs/status.md) · [Operator runbook](docs/operations.md) |
-| Review deployment requirements | [Installation contract](docs/installation.md) · [Recovery](docs/recovery.md) · [Release gates](docs/release.md) |
+| Review a deployment | [Installation contract](docs/installation.md) · [Recovery](docs/recovery.md) · [Release gates](docs/release.md) |
 | Review the evidence | [Disposable lab](qualification/README.md) · [Evidence checker](docs/qualification.md) · [Measurements](docs/benchmarks.md) |
 
-Cargo builds are for development. The installation contract accepts only a
-reviewed, optimized Bazel archive. Public CI evaluates the host configuration
-without enabling services. The evidence checker verifies report consistency
-and cannot authenticate a report or approve a release.
+`just build` creates development binaries. A deployment accepts only a
+reviewed, optimized Bazel archive.
 
 ## Security
 
-Read the [security policy](SECURITY.md) and
-[report vulnerabilities privately](https://github.com/timfewi/vpn-egress-guard/security/advisories/new).
-Keep live policies, credentials, addresses and logs out of public issues.
+[Report vulnerabilities privately](https://github.com/timfewi/vpn-egress-guard/security/advisories/new)
+and read the [security policy](SECURITY.md). Keep live policies, credentials,
+addresses and logs out of public issues.
 
 ## License
 

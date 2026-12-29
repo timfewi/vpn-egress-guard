@@ -3,8 +3,12 @@
 From the root of a clean clone on x86_64 Linux with Git and flake-enabled Nix:
 
 ```sh
-nix develop --no-update-lock-file --command bash ci/check.sh
+just ci
 ```
+
+This runs `ci/check.sh` in the pinned Nix shell, the same command as the
+public workflow. Without `just`, run
+`nix develop --no-update-lock-file --command bash ci/check.sh`.
 
 Allow time and disk for the initial [toolchain build](build.md). Use a recent
 kernel with Unix peer pidfds even for the local socket tests. No account,
