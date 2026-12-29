@@ -150,7 +150,17 @@ regular root-controlled `/etc/resolv.conf`. Reject fallback, search options,
 symlinks and other directives. Require that same resolver view for all apps
 and the verifier, including NSS. Reject caching stubs or split DNS outside
 this contract. The tunnel service's separate bootstrap resolver is not an
-application fallback. Encrypted application DNS hidden inside allowed data is
+application fallback.
+
+A name service daemon such as nscd sends lookups under its own UID. Before a
+lease only the verifier UID may query the resolver, so the first check could
+never pass. The controller unit therefore sees an empty `/var` with only its
+state directory. The C library finds no daemon at `/var/run/nscd/socket` and
+queries the resolver itself. Applications may keep using nscd, which works once
+a lease is active. The [Debian lab](../qualification/README.md#debian-name-lookup-lab)
+covers both cases.
+
+Encrypted application DNS hidden inside allowed data is
 not identifiable here. TLS attribution of all nonce responses is necessary
 but does not prove future DNS behavior. An interface grant is not peer
 attestation. Detection, confirmed closure and expiry have different latencies.

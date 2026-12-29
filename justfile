@@ -58,6 +58,11 @@ lab-eval:
     @nix eval --no-update-lock-file --no-warn-dirty --raw .#qualification.x86_64-linux.drvPath
     @echo
 
+# Test name lookups in a disposable Debian virtual machine. Requires KVM.
+[group('Tests')]
+vm-test:
+    @cat "$(nix build --no-update-lock-file --no-warn-dirty --no-link --print-out-paths --print-build-logs .#vmTests.x86_64-linux.debian)"
+
 # ── Checks ────────────────────────────────────────────────────────────────────
 
 # Check formatting, dependency pins, architecture and lab assertions.

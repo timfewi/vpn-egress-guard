@@ -9,6 +9,23 @@ nix eval --no-update-lock-file --raw .#qualification.x86_64-linux.drvPath
 nix eval --no-update-lock-file --json .#lib.x86_64-linux.labPolicy
 ```
 
+## Debian name lookup lab
+
+`just vm-test` checks the shipped controller unit outside NixOS. It boots
+Debian 13 in QEMU with Debian's kernel, systemd, nftables and nscd. The guest
+has no network device. Nix downloads the pinned packages once, builds the disk
+and starts QEMU. The host needs KVM but no administrator rights. A container
+would share the host's kernel and is not a substitute.
+
+A lookup loop replaces the daemon. The rest of the unit is unchanged and the
+filter comes from the product's renderer with synthetic DHCP wiring. While
+traffic is closed, the unit must look up names, also after nscd restarts or
+crashes, and another account must not. A control run without the private `/var`
+must fail, otherwise the lab proves nothing.
+
+The lab does not start the daemon, Tailscale or a provider check. It is not
+part of `ci/check.sh` and is no qualification evidence.
+
 ## Offline assertions and private replay
 
 From the repository root:

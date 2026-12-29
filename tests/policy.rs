@@ -71,6 +71,10 @@ fn capability_and_socket_boundaries_do_not_overlap() {
     assert_eq!(directive(SOCKET, "SocketMode"), "0660");
     assert_eq!(directive(SOCKET, "SocketGroup"), "vpncontrol");
     assert_eq!(directive(DAEMON, "StateDirectoryMode"), "0700");
+    // A name service daemon would send the verifier's lookups under its own UID.
+    // The C library finds that daemon only through /var/run.
+    assert_eq!(directive(DAEMON, "TemporaryFileSystem"), "/var:ro");
+    assert_eq!(directive(DAEMON, "BindPaths"), "/var/lib/vpn-egress-guard");
 }
 #[test]
 fn no_service_account_can_authorize_itself_as_an_operator() {

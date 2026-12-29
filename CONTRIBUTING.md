@@ -65,6 +65,9 @@ If the number of suites or cases changes, update the
   flows, closure after a failure and the effect on recovery while locked. These
   changes need an independent security and host integration review. Repeat the
   isolated qualification with the exact artifacts before deployment.
+- **Name lookups or the controller unit:** Also run `just vm-test`. It boots a
+  disposable [Debian virtual machine](qualification/README.md#debian-name-lookup-lab)
+  and needs KVM. Public CI does not run it.
 - **Dependencies, TLS or lockfiles:** Read the [build notes](docs/build.md)
   first. Review sources, licenses, attribution, feature changes and hashes.
 - **Release contents:** The disabled example profile is the only synthetic
