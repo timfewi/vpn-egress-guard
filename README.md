@@ -7,18 +7,14 @@ Tailscale? VPN Egress Guard checks the exit identity, routes, public IPv4 and
 IPv6 addresses, and DNS. Its nftables firewall lets applications out only for
 short periods while all of these checks agree.
 
-> [!WARNING]
-> The guard is experimental and disabled by default. Provider approval and
-> host qualification are still pending. The offline walkthrough below is safe
-> to run: it needs no VPN, root access or firewall changes.
-
 [Try it](#try-it-offline) · [Commands](#vpnctl-commands) · [How it works](#how-it-works) · [Limits](#limits-and-privacy) · [Contributing](CONTRIBUTING.md) · [Documentation](#documentation)
 
 ## Try it offline
 
-You need x86_64 Linux, a non-root account, Git, [`just`](https://just.systems)
-and Nix with the `flakes` and `nix-command` features. NixOS is not required.
-If you don't have `just`, run `nix develop` in the checkout first. That shell
+The walkthrough needs no VPN, root access or firewall changes. You need
+x86_64 Linux, a non-root account, Git, [`just`](https://just.systems) and Nix
+with the `flakes` and `nix-command` features. NixOS is not required. If you
+don't have `just`, run `nix develop` in the checkout first. That shell
 includes it.
 
 ```sh
@@ -116,6 +112,8 @@ Read more about the [modes](docs/profile.md#automatic-and-manual-mode), the
 
 ## Limits and privacy
 
+- **Experimental.** The guard is disabled by default. Provider approval and
+  host qualification are still pending.
 - **No anonymity guarantee.** Traffic can pass through a changed exit until
   the next check detects it.
 - **Checks contact third parties.** They reach Mullvad and ipify even while
