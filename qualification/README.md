@@ -73,7 +73,8 @@ Only in the disconnected lab described below, the driver collects the following:
   name, expiry before a control or missing evidence fails the experiment.
   The stale text spelling and identity behavior still need kernel confirmation.
 * Compare the original grant, both residuals and the intervening text timer
-  under the [unit and rounding limits](../docs/network-policy.md#independent-installation-barrier).
+  using whole seconds (1–8, tolerance 1000 ms) or whole seconds expressed
+  in milliseconds (1000–8000, tolerance 20 ms). Reject ambiguous units.
   Intersect possible expiry intervals without renewal. Each command has a
   150 ms budget, plus 150 ms to reap on failure. An unreaped child prevents
   another write. Require a full sample within 2000 ms (exclusive), monotone
@@ -112,7 +113,7 @@ both sides for TCP and UDP controls (43000 through 43003) and initial UDP
 (43100 and 43101), neither for wrong route and index (43102 through 43105).
 The first family in each pair of trials is IPv4. Review the pcaps and the
 probe results separately. An empty capture is not a denial. Unlike the
-[single-image simulator](../docs/network-policy.md#independent-installation-barrier),
+single-image simulator (`just demo`),
 trace replay checks both JSON samples and successive phases. Neither can prove
 the authenticity of recorded inputs, packet behavior or a live grant.
 
@@ -122,7 +123,7 @@ Use a disposable x86_64-linux builder with KVM and `nixos-test`, private Nix
 store and logs, pinned `flake.lock`, enough memory for four 1536 MiB guests
 plus the host, separate console and **no external networking**. Prepare public
 Nix inputs including QEMU, VDE, driver, kernel modules, tcpdump, Python,
-OpenSSH, `ty`, `ruff` and the [support closure](../docs/installation.md)
+OpenSSH, `ty`, `ruff` and the [support closure](../nix/artifact.nix)
 first. Disconnect, confirm no bridge, proxy, forward, external cache, remote
 builder or host network share. Clear QEMU and test driver overrides. Require
 both a distinct compatible previous optimized bundle and the candidate, with
@@ -236,7 +237,7 @@ bidirectional data. Reject ambiguous flows, reused evidence or missing sides.
 The peer stays up, but subject timestamps restart per boot. Retain the raw
 pcaps and logs with `*-recovery.json` in the private driver output. The lab
 disables ECN and TCP Fast Open on the peer. IP options, fragments and extension
-headers are outside this capture format. See the [security limits](../docs/threat-model.md)
+headers are outside this capture format. See the [security limits](../README.md#limits-and-privacy)
 before interpreting a successful trial. Closed applications do not guarantee
 recovery availability. Keep the independent console.
 
@@ -273,7 +274,7 @@ On success reinstall the original links through the guard and verify the full
 closed baseline before continuing. These samples measure an independent
 serialized bracket, not all guard startup work, a live provider lease or a
 worst-case guarantee under load. Keep the original traces for the separate
-[lab and hardware evidence review](../docs/qualification.md).
+[lab and hardware evidence review](../docs/installation.md#release-checks).
 
 ## Still required separately
 

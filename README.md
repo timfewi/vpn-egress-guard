@@ -107,8 +107,7 @@ start, a network change or a failed check. In **manual** mode it waits for a
 command. `vpnctl lock` holds in both modes, even across a restart. If the
 worker is unavailable, enforcement is **unknown**, not locked.
 
-Read more about the [modes](docs/profile.md#automatic-and-manual-mode), the
-[network policy](docs/network-policy.md) and the [worker](docs/worker.md).
+See the [profile settings](docs/profile.md) for mode and exit selection.
 
 ## Limits and privacy
 
@@ -119,7 +118,7 @@ Read more about the [modes](docs/profile.md#automatic-and-manual-mode), the
 - **Checks contact third parties.** They reach Mullvad and ipify even while
   applications are blocked, at a target rate of about 220 HTTPS requests per
   minute plus DNS lookups. These can be correlated. Read the
-  [privacy analysis](docs/privacy.md) first.
+  [privacy notes](docs/status.md#privacy) first.
 - **Paid VPN access.** Live use needs
   [Tailscale's Mullvad add-on](https://tailscale.com/docs/features/exit-nodes/mullvad-exit-nodes),
   which is purchased separately.
@@ -132,7 +131,7 @@ Read more about the [modes](docs/profile.md#automatic-and-manual-mode), the
 
 Two network profiles exist. **Static** is the default and uses
 systemd-networkd, a tested console and a narrow SSH reply path.
-**[DHCP](docs/installation.md#experimental-dhcp-evaluation)** is experimental
+**[DHCP](docs/profile.md#dhcp)** is experimental
 and unqualified. It uses one NetworkManager interface, needs local console
 access with OpenSSH disabled, and lets verified applications reach devices in
 the same tailnet.
@@ -150,16 +149,10 @@ offline and needs no live credentials. Example prompts:
 
 ## Documentation
 
-| Goal | Start here |
-| --- | --- |
-| Change the code | [Contributing](CONTRIBUTING.md) · [Build inputs](docs/build.md) · [CI](docs/ci.md) |
-| Understand the design | [Architecture](docs/architecture.md) · [Threat model](docs/threat-model.md) |
-| Interpret a result | [Profile](docs/profile.md) · [Status protocol](docs/status.md) · [Operator runbook](docs/operations.md) |
-| Review a deployment | [Installation contract](docs/installation.md) · [Recovery](docs/recovery.md) · [Release gates](docs/release.md) |
-| Review the evidence | [Disposable lab](qualification/README.md) · [Evidence checker](docs/qualification.md) · [Measurements](docs/benchmarks.md) |
-
-`just build` creates development binaries. A deployment accepts only a
-reviewed, optimized Bazel archive.
+- [Profile settings](docs/profile.md)
+- [Status, permissions and privacy](docs/status.md)
+- [Host evaluation and recovery](docs/installation.md)
+- [Disposable test lab](qualification/README.md)
 
 ## Security
 

@@ -100,9 +100,9 @@ unexpected changes to units, firewall ownership and unrelated pins.
 
 Stop at evaluation. The Cargo build and synthetic review fixtures cannot
 supply deployment artifacts. Live deployment requires independently reviewed
-optimized Bazel artifacts, [qualification](../../../docs/qualification.md),
-[recovery](../../../docs/recovery.md) and the [release gates](../../../docs/release.md).
-Keep real policy files, credentials and approval records outside source control.
+optimized Bazel artifacts, [release checks](../../../docs/installation.md#release-checks)
+and [recovery](../../../docs/installation.md#recovery). Keep real policy files,
+credentials and approval records outside source control.
 
 ## Report the result
 
