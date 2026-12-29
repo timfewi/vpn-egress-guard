@@ -47,6 +47,10 @@
       nixosModules.vpnEgressGuard = self.nixosModules.default;
       # The test driver is never a dependency of normal checks or packages.
       qualification.${system} = lab.evaluation;
+      vmTests.${system}.debian = import ./qualification/debian.nix {
+        inherit pkgs;
+        package = self.packages.${system}.default;
+      };
       lib.${system} = { inherit (lab) labPolicy mkQualification; };
       checks.${system} = import ./nix/checks.nix {
         inherit nixpkgs system pkgs;

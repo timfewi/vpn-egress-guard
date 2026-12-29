@@ -125,6 +125,8 @@ in
     && controller.serviceConfig.CapabilityBoundingSet == ""
     && controller.serviceConfig.AmbientCapabilities == ""
     && controller.serviceConfig.StateDirectoryMode == "0700"
+    && controller.serviceConfig.TemporaryFileSystem == "/var:ro"
+    && controller.serviceConfig.BindPaths == "/var/lib/vpn-egress-guard"
     && controller.serviceConfig.SupplementaryGroups == "vpnwriter"
     && writer.serviceConfig.User == "vpnguard"
     && writer.serviceConfig.Group == "vpnwriter"
