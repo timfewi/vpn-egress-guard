@@ -15,15 +15,13 @@ use the pinned Nix toolchain, so you can run them from any shell.
 | `just check` | Checks formatting, dependency pins, architecture and lab assertions. |
 | `just test` | Runs all Cargo tests. `just test lease` runs one suite. |
 | `just bazel-test` | Runs all Bazel tests. `just bazel-test lease` runs one suite. |
-| `just ci` | Runs everything that [public CI](docs/ci.md) runs. This takes much longer. |
+| `just ci` | Runs everything that [public CI](.github/workflows/ci.yml) runs. This takes much longer. |
 
 ## Make a change
 
 1. **Create a branch.** Direct pushes to `main` are rejected for everyone.
-2. **Find the owner.** The [source map](docs/architecture.md#source-map) shows
-   where code belongs. Extend an existing module instead of adding a new
-   top-level one. The [change map](docs/operations.md#what-changed) lists the
-   matching tests.
+2. **Find the owner.** Extend the module that owns the behavior and
+   locate its tests in `BUILD.bazel`.
 3. **Write a failing test first.** Cover the expected state, side effects and
    the error path with synthetic data. Register new suites and the files they
    need in `BUILD.bazel`, because Cargo and Bazel must run the same cases.
@@ -59,20 +57,17 @@ If the number of suites or cases changes, update the
 ## Changes that need more care
 
 - **Policy, time, identity, privileges, network contacts or updates:** Update
-  the [threat model](docs/threat-model.md), the
-  [behavior matrix](docs/migration.md) and the
-  [decision records](docs/decisions/). Show allowed and denied
+  the affected documentation. Show allowed and denied
   flows, closure after a failure and the effect on recovery while locked. These
   changes need an independent security and host integration review. Repeat the
   isolated qualification with the exact artifacts before deployment.
 - **Name lookups or the controller unit:** Also run `just vm-test`. It boots a
   disposable [Debian virtual machine](qualification/README.md#debian-name-lookup-lab)
   and needs KVM. Public CI does not run it.
-- **Dependencies, TLS or lockfiles:** Read the [build notes](docs/build.md)
-  first. Review sources, licenses, attribution, feature changes and hashes.
+- **Dependencies, TLS or lockfiles:** Review sources, licenses, attribution, feature changes and hashes.
 - **Release contents:** The disabled example profile is the only synthetic
   example allowed in the release archive. Follow the
-  [release gates](docs/release.md) before publishing a build.
+  [release checks](docs/installation.md#release-checks) before publishing a build.
 - **The disposable lab:** `just lab-eval` does not run it. A
   [real run](qualification/README.md) needs separately reviewed artifacts and
   an isolated operator, never a privileged CI job.

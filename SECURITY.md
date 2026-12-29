@@ -3,10 +3,9 @@
 **Experimental. No supported production release.** Do not enable this on a
 machine you depend on. A missing filter, a privileged compromise or an
 unqualified startup path can defeat the policy. Even on a qualified host the
-exit can change before it is detected. Read the [threat model](docs/threat-model.md)
-and [recovery procedure](docs/recovery.md). Use the [operator runbook](docs/operations.md)
-to distinguish a stale research view, a failed lock and a verified closed
-table. Do not retry a selection to diagnose an alarm.
+exit can change before it is detected. Use the [status guide](docs/status.md)
+and [recovery procedure](docs/installation.md#recovery) to check closure.
+Do not retry a selection to diagnose an alarm.
 
 ## Report privately
 
@@ -41,7 +40,7 @@ For an enforcement alarm, use an independent console. Isolate the system,
 stop renewal and restore confirmed closure under the exclusive writer.
 Unknown is **not** locked. Never clear the firewall or switch to Direct as a
 recovery step. Keep diagnostic material restricted and apply the local
-[retention policy](docs/privacy.md).
+[retention policy](docs/status.md#privacy).
 
 ## Evidence and supply chain
 
