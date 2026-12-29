@@ -2,11 +2,12 @@
 
 Run commands from the repository root. The `just` recipes open the pinned Nix
 shell themselves. Run the other commands inside `just shell`. First use
-prepares public inputs and needs network access. The shell builds Bazel 8.7.0
-from the Nixpkgs release source with the numeric release label at compile
-time, not the distribution's extra non-Git suffix. This initial bootstrap is
-substantial. Verify `bazel --version` against `.bazelversion`. No wrapper
-replaces the version response. Use Git-tracked inputs only.
+prepares public inputs and needs network access. The shell uses the unmodified
+Bazel 8.7.0 package from the pinned Nixpkgs, so the public Nix cache can supply
+it. Any change to that package makes every new machine compile Bazel, which
+takes more than ten minutes. Nixpkgs labels its build `8.7.0- (@non-git)`.
+`ci/check.sh` requires the number in `.bazelversion` with exactly this suffix.
+Use Git-tracked inputs only.
 
 ```sh
 just build

@@ -10,7 +10,7 @@ This runs `ci/check.sh` in the pinned Nix shell, the same command as the
 public workflow. Without `just`, run
 `nix develop --no-update-lock-file --command bash ci/check.sh`.
 
-Allow time and disk for the initial [toolchain build](build.md). Use a recent
+Allow time and disk for the initial [toolchain download](build.md). Use a recent
 kernel with Unix peer pidfds even for the local socket tests. No account,
 privileged operation, installed service, real address lookup or packet is
 required. The first run downloads public, locked build inputs. After preparation,
@@ -20,7 +20,7 @@ credentials, user tool overrides or shared writable caches. Do not rely on a
 build sandbox alone to isolate untrusted changes.
 
 1. Evaluate the disabled, explicitly opted-in and conflicting host configs.
-   Check the actual numeric Bazel version, Rust formatting, Buildifier and
+   Check the actual Bazel version, Rust formatting, Buildifier and
    Clippy with warnings denied. Refuse lockfile updates. `ci/locks.py` also
    checks package identity, public source URL and SHA-256 across the two
    crate graphs, including development and target-specific entries. Exercise
@@ -66,11 +66,11 @@ before dispatch, while retaining JSON whitespace, escaping and key reordering.
 ## Trust boundaries
 
 The public workflow uses disposable hosted Linux jobs, `pull_request` (not a
-privileged base-branch trigger), push and Monday reruns. Only repository read
-permission is requested. Checkout does not persist credentials. The Nix
-bootstrap runs before checkout, with a pinned installer URL and no GitHub
-access token in the Nix configuration. Both actions use full commit IDs. No
-repository secrets, OIDC, private caches, deployment environment, artifact
+privileged base-branch trigger), pushes to `main` and Monday reruns. Only
+repository read permission is requested. Checkout does not persist credentials.
+The Nix bootstrap runs before checkout, with a pinned installer URL and no
+GitHub access token in the Nix configuration. Both actions use full commit IDs.
+No repository secrets, OIDC, private caches, deployment environment, artifact
 uploads, network capabilities, signing or publication jobs. Review action
 source, bootstrap provenance, disk capacity and runner isolation again before
 enabling hosted builds. A local pass does not mean hosted CI ran.

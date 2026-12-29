@@ -8,15 +8,8 @@
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
       inherit (pkgs) lib stdenv;
-      # Nixpkgs adds a non-Git suffix when bootstrapping from the release
-      # tarball. Build that same pinned source with the upstream release label.
-      bazel = pkgs.bazel_8.overrideAttrs (old: {
-        buildPhase =
-          builtins.replaceStrings
-            [ ''export EMBED_LABEL="${old.version}- (@non-git)"'' ]
-            [ ''export EMBED_LABEL="${old.version}"'' ]
-            old.buildPhase;
-      });
+      # Leave the package unmodified so that the public Nix cache can supply it.
+      bazel = pkgs.bazel_8;
       support = with pkgs; [
         bash
         coreutils
