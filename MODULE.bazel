@@ -28,4 +28,10 @@ crate.from_cargo(
     skip_cargo_lockfile_overwrite = True,
     supported_platform_triples = ["x86_64-unknown-linux-gnu"],
 )
+
+# rules_rust runs build scripts with one job, which serializes the C build.
+crate.annotation(
+    build_script_env = {"NUM_JOBS": "4"},
+    crate = "aws-lc-sys",
+)
 use_repo(crate, "crates")

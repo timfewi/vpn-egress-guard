@@ -78,7 +78,7 @@ check:
     @{{ dev }} python3 -IB qualification/adapter_test.py
     @{{ dev }} python3 -IB qualification/recovery_test.py
 
-# Run everything that public CI runs. Takes much longer than check.
+# Run everything that public CI runs, or one part: static, tests or release.
 [group('Checks')]
-ci:
-    @{{ dev }} ci/check.sh
+ci *parts:
+    @{{ dev }} ci/check.sh "$@"

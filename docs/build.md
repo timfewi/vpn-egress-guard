@@ -42,6 +42,11 @@ Use the upstream pinned static Linux generator so that Crate Universe needs
 no host FHS loader. The checkouts' `target/` and `bazel-*` paths are disposable
 outputs. Keep caches private. Do not add a remote executor or credentials.
 
+Two settings only save time and leave the release archive unchanged.
+`MODULE.bazel` lets the AWS-LC build script use four jobs, because `rules_rust`
+otherwise allows one. `.bazelrc` skips optimization for tools that run only
+during the build.
+
 ## TLS parity
 
 Inspect both feature sets when changing any native or TLS dependency:

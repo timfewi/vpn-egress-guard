@@ -9,10 +9,19 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request replaces its running checks.
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  offline-tests:
+  offline:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [static, tests, release]
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 30
     steps:
       # Bootstrap before checkout. No credentials in nix.conf or .git/config.
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
@@ -25,4 +34,4 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: nix develop --no-update-lock-file --command bash ci/check.sh
+      - run: nix develop --no-update-lock-file --command bash ci/check.sh ${{ matrix.part }}
