@@ -10,6 +10,16 @@ This runs `ci/check.sh` in the pinned Nix shell, the same command as the
 public workflow. Without `just`, run
 `nix develop --no-update-lock-file --command bash ci/check.sh`.
 
+The script has three independent parts. Public CI runs each one on its own
+machine at the same time. Locally, `just ci` runs all of them in order and
+`just ci tests` runs one.
+
+| Part | Covers |
+| --- | --- |
+| `static` | Step 1 below |
+| `tests` | Steps 2 and 3 |
+| `release` | Step 4 |
+
 Allow time and disk for the initial [toolchain download](build.md). Use a recent
 kernel with Unix peer pidfds even for the local socket tests. No account,
 privileged operation, installed service, real address lookup or packet is

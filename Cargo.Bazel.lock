@@ -1,5 +1,5 @@
 {
-  "checksum": "ebeb280da68197db906ede623717e2e59830221b06cdc2929b0da2b182d791ab",
+  "checksum": "bdf8219795d493ff34f62e56d090053906c93f32ffbde18061171c27ace78700",
   "crates": {
     "android_system_properties 0.1.7": {
       "name": "android_system_properties",
@@ -510,6 +510,12 @@
               }
             ]
           }
+        },
+        "build_script_env": {
+          "common": {
+            "NUM_JOBS": "4"
+          },
+          "selects": {}
         },
         "links": "aws_lc_0_48_0"
       },
