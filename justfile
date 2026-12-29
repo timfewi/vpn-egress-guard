@@ -1,39 +1,79 @@
-# Use the project toolchain even when invoked outside the development shell.
-dev := "nix develop --no-update-lock-file --command"
+set shell := ["sh", "-eu", "-c"]
+set positional-arguments
 
-# List available commands.
+# Use the pinned toolchain inside and outside the development shell.
+dev := "nix develop --no-update-lock-file --no-warn-dirty --command"
+
+[private]
 default:
-    @just --list
+    @printf 'VPN Egress Guard  ·  just <recipe>\n'
+    @just --list --unsorted --list-heading ''
 
-# Enter the pinned development shell.
-shell:
-    nix develop --no-update-lock-file
+# ── Try it ────────────────────────────────────────────────────────────────────
 
-# Check formatting, dependency pins and architecture.
-check:
-    {{ dev }} bash -euc ' \
-        cargo fmt --all -- --check; \
-        buildifier -mode=check BUILD.bazel MODULE.bazel build/*.bazel build/*.bzl; \
-        python3 -IB ci/locks.py; \
-        python3 -IB ci/architecture.py --self-test; \
-        python3 -IB ci/architecture.py'
+# Run vpnctl from this checkout, e.g. just vpnctl --help.
+[group('Try it')]
+[no-exit-message]
+vpnctl *args:
+    @{{ dev }} cargo run --quiet --locked --bin vpnctl -- "$@"
 
-# Build all binaries and the offline simulator.
-build:
-    {{ dev }} cargo build --locked --bins --example guard-sim
-
-# Run all Cargo tests.
-test:
-    {{ dev }} cargo test --locked --all-targets
-
-# Run the Bazel test suites without cached test results.
-bazel-test:
-    {{ dev }} bazel test --lockfile_mode=error --nocache_test_results //:fast_tests
-
-# Run the offline simulator with the closed fixture.
+# Compare a sample firewall snapshot with the closed policy, offline.
+[group('Try it')]
 demo:
-    {{ dev }} cargo run --locked --example guard-sim < tests/fixtures/closed.json
+    @{{ dev }} cargo run --quiet --locked --example guard-sim < tests/fixtures/closed.json
 
-# Run the complete repository checks.
+# ── Development ───────────────────────────────────────────────────────────────
+
+# Open a shell with the pinned tools.
+[group('Development')]
+shell:
+    @nix develop --no-update-lock-file
+
+# Build the binaries and the offline simulator.
+[group('Development')]
+build:
+    @{{ dev }} cargo build --locked --bins --example guard-sim
+
+# Format the Rust and Bazel files.
+[group('Development')]
+fmt:
+    @{{ dev }} cargo fmt --all
+    @{{ dev }} buildifier BUILD.bazel MODULE.bazel build/*.bazel build/*.bzl
+
+# ── Tests ─────────────────────────────────────────────────────────────────────
+
+# Run all Cargo tests or one suite, e.g. just test lease.
+[group('Tests')]
+test suite="":
+    @{{ dev }} cargo test --locked {{ if suite == "" { "--all-targets" } else { '--test "$1"' } }}
+
+# Run all Bazel tests or one suite, e.g. just bazel-test lease.
+[group('Tests')]
+bazel-test suite="":
+    @{{ dev }} bazel test --lockfile_mode=error --nocache_test_results {{ if suite == "" { "//:fast_tests" } else { '"//:$1_test"' } }}
+
+# Evaluate the lab definition without starting a virtual machine.
+[group('Tests')]
+lab-eval:
+    @nix eval --no-update-lock-file --no-warn-dirty --raw .#qualification.x86_64-linux.drvPath
+    @echo
+
+# ── Checks ────────────────────────────────────────────────────────────────────
+
+# Check formatting, dependency pins, architecture and lab assertions.
+[group('Checks')]
+check:
+    @git diff --check HEAD
+    @{{ dev }} cargo fmt --all -- --check
+    @{{ dev }} buildifier -mode=check BUILD.bazel MODULE.bazel build/*.bazel build/*.bzl
+    @{{ dev }} python3 -IB ci/locks.py
+    @{{ dev }} python3 -IB ci/architecture.py --self-test
+    @{{ dev }} python3 -IB ci/architecture.py
+    @{{ dev }} python3 -IB qualification/evidence.py --self-test
+    @{{ dev }} python3 -IB qualification/adapter_test.py
+    @{{ dev }} python3 -IB qualification/recovery_test.py
+
+# Run everything that public CI runs. Takes much longer than check.
+[group('Checks')]
 ci:
-    {{ dev }} ci/check.sh
+    @{{ dev }} ci/check.sh

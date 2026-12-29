@@ -2,7 +2,7 @@
 
 On one x86_64 Linux guest, two optimized
 builds per tool used the same program sources, public dependency pins,
-[compiler environment](../CONTRIBUTING.md) and five jobs. The targets were
+[compiler environment](build.md#tested-versions) and five jobs. The targets were
 the CLI, daemon and policy initializer. Measurements exclude
 bootstrap, fetching, tests, the simulator and packaging. These samples cover
 the program build before the archive rule and inventory metadata were added.

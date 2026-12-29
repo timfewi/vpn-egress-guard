@@ -23,15 +23,18 @@ Nix provides the tools. No NixOS module, service or VPN account is required.
 The build can download dependencies.
 
 ```sh
-nix develop --no-update-lock-file --command just build
-target/debug/vpnctl --help
-target/debug/vpnctl profile validate --offline examples/profile.example.toml
-target/debug/vpnctl explain --offline examples/evidence.json
+just build
+just vpnctl --help
+just vpnctl profile validate --offline examples/profile.example.toml
+just vpnctl explain --offline examples/evidence.json
 ```
 
+If `just` is missing, prefix each command with
+`nix develop --no-update-lock-file --command`.
+
 - Expect the CLI usage, then `valid` for the profile and `ready` for the evidence.
-  Use the explicit binary path to avoid picking up another version from PATH.
-- For a separate firewall simulation, run `nix develop --no-update-lock-file --command just demo`.
+  `just vpnctl` runs the binary from this checkout, never another version from PATH.
+- For a separate firewall simulation, run `just demo`.
   This invokes `guard-sim`. Its `true` result describes only the closed fixture.
 - Change one field per temporary copy of [the original evidence](../../../examples/evidence.json).
   Setting `dns` to false or `age_ms` to 10000 should independently yield

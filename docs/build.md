@@ -1,19 +1,35 @@
 # Build inputs and test resolution
 
-Run commands from the repository root in `nix develop --no-update-lock-file`.
-First use prepares public inputs and needs network access. The shell builds
-Bazel 8.7.0 from the Nixpkgs release source with the numeric release label at
-compile time, not the distribution's extra non-Git suffix. This initial
-bootstrap is substantial. Verify `bazel --version` against `.bazelversion`.
-No wrapper replaces the version response. Use Git-tracked inputs only.
+Run commands from the repository root. The `just` recipes open the pinned Nix
+shell themselves. Run the other commands inside `just shell`. First use
+prepares public inputs and needs network access. The shell builds Bazel 8.7.0
+from the Nixpkgs release source with the numeric release label at compile
+time, not the distribution's extra non-Git suffix. This initial bootstrap is
+substantial. Verify `bazel --version` against `.bazelversion`. No wrapper
+replaces the version response. Use Git-tracked inputs only.
+
+```sh
+just build
+just test
+just bazel-test
+```
+
+To build the programs with Bazel or list its test suites, use the shell:
 
 ```sh
 bazel build --lockfile_mode=error //:vpnctl //:vpn-egress-guard-daemon //:vpn-egress-guard-init
 bazel query --lockfile_mode=error 'tests(//:fast_tests)'
-bazel test --lockfile_mode=error --nocache_test_results //:fast_tests
-cargo build --locked --bins
-cargo test --locked --all-targets
 ```
+
+## Tested versions
+
+The x86_64 Linux path used flake-enabled Nix 2.35.6, Bazel 8.7.0,
+Crate Universe from rules_rust 0.67.0, rustc 1.99.1, Cargo 1.99.0,
+GCC 16.2.0, GNU ld 2.46, Python 3.14.10 and Buildifier 10.2.0.
+Use a kernel supporting Unix peer pidfds. Build from a clone with no
+credentials, private configuration or ambient compiler overrides.
+
+## Toolchain
 
 Rustc and its standard library come from the same Nix sysroot for both builds.
 `build/toolchain.bzl` exposes those files to `rules_rust` and the Bzlmod host
