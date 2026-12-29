@@ -33,9 +33,15 @@ static() {
 tests() {
   fetch_crates
   bazel fetch "$lock" "${programs[@]}" //:guard-sim //:fast_tests
-  cargo build --locked --bins --example guard-sim
+  # Build side by side, then test in order so that timing cases stay undisturbed.
+  (
+    cargo build --locked --bins --example guard-sim
+    cargo test --locked --all-targets --no-run
+  ) &
+  local cargo=$!
+  bazel build "$lock" --nofetch "${programs[@]}" //:guard-sim //:fast_tests
+  wait "$cargo"
   cargo test --locked --all-targets --color never -- --color never 2>&1 | tee "$tmp/cargo.log"
-  bazel build "$lock" --nofetch "${programs[@]}" //:guard-sim
   bazel query "$lock" --nofetch 'tests(//:fast_tests)' >"$tmp/suites"
   bazel test "$lock" --nofetch --nocache_test_results //:fast_tests
   python3 -IB ci/compare.py "$tmp" \
