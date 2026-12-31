@@ -2,7 +2,7 @@ load("@crates//:defs.bzl", "aliases", "all_crate_deps")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 load("//build:release.bzl", "release_archive")
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 PROGRAMS = [
     "vpnctl",
@@ -45,6 +45,7 @@ rust_library(
         exclude = ["src/bin/**"],
     ),
     aliases = aliases(),
+    compile_data = ["src/provider/minimum-tailscale-release"],
     crate_root = "src/lib.rs",
     edition = "2024",
     proc_macro_deps = all_crate_deps(proc_macro = True),
@@ -93,6 +94,7 @@ NFT_EXAMPLES = [
         normal_dev = True,
     ),
     compile_data = {
+        "catalog": ["tests/fixtures/tailscale-releases.json"],
         "profile": ["examples/profile.example.toml"],
         "readback": ["tests/fixtures/closed.json"],
         "native_lease": NFT_EXAMPLES,

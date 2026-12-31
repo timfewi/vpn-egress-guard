@@ -1,15 +1,20 @@
 [Unit]
 Description=Early unconditional egress guard
 DefaultDependencies=no
-After=local-fs.target
+After=local-fs.target systemd-modules-load.service
 Before=sysinit.target network-pre.target vpn-egress-guard-init.service shutdown.target
 Conflicts=shutdown.target
 RefuseManualStop=yes
+StartLimitIntervalSec=600
+StartLimitBurst=5
 
 [Service]
 Type=oneshot
 User=root
 RemainAfterExit=yes
+Restart=on-failure
+RestartSec=1
+RestartMode=direct
 ExecStart=/run/current-system/sw/bin/vpn-egress-guard-init close
 ExecStop=/run/current-system/sw/bin/vpn-egress-guard-init close
 UMask=0022

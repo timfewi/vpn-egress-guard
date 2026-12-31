@@ -90,7 +90,7 @@ fn run(future: impl Future<Output = Result<(), &'static str>>) -> Result<(), &'s
 
 pub fn guard(args: &[String]) -> Result<(), &'static str> {
     // Only the root router unit receives this credential. Never put the
-    // address into a generated unit, the Nix store or the public socket.
+    // address into a unit or the public socket.
     if args == ["router-address"] && geteuid().is_root() {
         let wiring = read_links("/run/credentials/vpn-egress-guard-router.service/links")?;
         println!("{}", wiring.dhcp.ok_or(FAILED)?.router);

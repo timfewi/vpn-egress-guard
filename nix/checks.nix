@@ -41,6 +41,37 @@ let
     }
   );
   dhcpHost = evaluate dhcpSettings;
+  tailscale = import ./tailscale.nix { inherit lib; };
+  releases = lib.importJSON ../tests/fixtures/tailscale-releases.json;
+  schema = lib.importJSON ../qualification/schema.json;
+  # Every setting that the setup guide asks a private user for, on top of
+  # what the installer writes for a laptop.
+  privateSettings = {
+    networking.networkmanager.enable = true;
+    networking.useDHCP = lib.mkDefault true;
+    services.vpnEgressGuard = {
+      enable = true;
+      dhcp = true;
+      interface = "wlan0";
+      router = "192.168.1.1";
+      confirmLocalAccess = true;
+    };
+  };
+  privateHost = evaluate privateSettings;
+  privateWith = attrs: messages (evaluate (lib.recursiveUpdate privateSettings attrs));
+  only =
+    attrs:
+    messages (evaluate {
+      services.vpnEgressGuard = attrs;
+    });
+  messages = c: map (lib.removePrefix "vpnEgressGuard: ") (violations c);
+  # A single problem yields a single message that names its fix.
+  explains =
+    fragments: found:
+    lib.assertMsg (
+      builtins.length found == builtins.length fragments
+      && lib.all (part: lib.any (lib.hasInfix part) found) fragments
+    ) (builtins.toJSON { inherit fragments found; });
   unsafeDhcp = evaluate (
     lib.recursiveUpdate dhcpSettings {
       networking.nftables.flushRuleset = true;
@@ -83,7 +114,7 @@ in
     && !(off.users.groups ? vpnwriter)
     && !(off.systemd.slices ? vpntransport)
     && off.services.vpnEgressGuard.archive == null
-    && off.services.vpnEgressGuard.review == { }
+    && off.services.vpnEgressGuard.review == null
     && !off.services.vpnEgressGuard.independentRecovery
   );
   dhcp = proof "dhcp" (
@@ -99,11 +130,179 @@ in
     && dhcpHost.systemd.sleep.settings.Sleep.AllowSuspend
     && !dhcpHost.services.openssh.enable
     && named "--accept-dns=true" dhcpHost.services.tailscale.extraSetFlags
-    && named "vpnEgressGuard: conflicting firewall owner" (violations unsafeDhcp)
-    && named "vpnEgressGuard: mandatory suspend fence missing" (violations unsafeDhcp)
-    && named "vpnEgressGuard: pre-provisioned Tailscale client required" (violations unsafeDhcp)
-    && named "vpnEgressGuard: unsupported Tailscale release" (violations unsafeDhcp)
-    && named "vpnEgressGuard: service fencing or producer ordering changed" (violations unsafeDhcp)
+    && dhcpHost.system.extraDependencies != [ ]
+    && !(dhcpHost.system.activationScripts ? vpnEgressGuardFiles)
+    && explains [
+      "networking.nftables.flushRuleset = false; (now true)"
+      "mandatory suspend fence missing"
+      "services.tailscale.port = 41641; (now 0)"
+      "Tailscale 1.106.4 is not supported"
+      "default tailscale, openssh, systemd and kernel packages"
+      "service fencing or producer ordering changed"
+    ] (messages unsafeDhcp)
+  );
+  setup = proof "setup" (
+    explains [ ] (messages privateHost)
+    && named package privateHost.environment.systemPackages
+    && privateHost.networking.networkmanager.dns == "none"
+    && privateHost.networking.nftables.tables ? vpn-egress-guard-uplink
+    && named "vpn-egress-guard-init.service" privateHost.systemd.services.NetworkManager.requires
+    && named "vpn-egress-guard-sleep.service" privateHost.systemd.targets.sleep.requires
+    && privateHost.systemd.services.tailscaled.serviceConfig.Slice == "vpntransport.slice"
+    && privateHost.system.activationScripts.vpnEgressGuardFiles.deps == [ "etc" ]
+    &&
+      explains
+        [
+          "services.vpnEgressGuard.dhcp = true"
+        ]
+        (only {
+          enable = true;
+        })
+    &&
+      explains
+        [
+          "services.vpnEgressGuard.interface to"
+          "services.vpnEgressGuard.router to"
+          "services.vpnEgressGuard.confirmLocalAccess = true"
+        ]
+        (only {
+          enable = true;
+          dhcp = true;
+        })
+    && explains [ "services.openssh.enable = false; (now true)" ] (privateWith {
+      services.openssh.enable = true;
+    })
+    && explains [ "services.resolved.enable = false; (now true)" ] (privateWith {
+      services.resolved.enable = true;
+    })
+    && explains [ "networking.nftables.extraDeletions" ] (privateWith {
+      networking.nftables.extraDeletions = "flush ruleset";
+    })
+    && explains [ "networking.networkmanager.insertNameservers" ] (privateWith {
+      networking.networkmanager.insertNameservers = [ "192.0.2.53" ];
+    })
+    && explains [ "unknown nftables tables: disguised" ] (privateWith {
+      services.vpnEgressGuard.reviewedInputTable = "disguised";
+      networking.nftables.tables.disguised = {
+        name = "vpn_guard";
+        family = "inet";
+        content = "";
+      };
+    })
+    &&
+      explains
+        [
+          "environment.etc already writes /etc/resolv.conf. Remove environment.etc.\"disguised\"."
+        ]
+        (privateWith {
+          environment.etc.disguised = {
+            target = "./resolv.conf";
+            text = "";
+          };
+        })
+    &&
+      explains
+        [
+          "Move the settings from environment.etc.\"NetworkManager/conf.d/99-local.conf\" to networking.networkmanager.settings"
+        ]
+        (privateWith {
+          environment.etc."NetworkManager/conf.d/99-local.conf".text = "[main]\ndns=default\n";
+        })
+    && explains [ "/etc/NetworkManager/conf.d can override the resolver settings" ] (privateWith {
+      environment.etc.disguised = {
+        target = "NetworkManager/./conf.d";
+        source = ./.;
+      };
+    })
+    &&
+      explains [ "networking.networkmanager.settings.main.dns = \"none\"; (now \"default\")" ]
+        (privateWith {
+          networking.networkmanager.settings.main.dns = "default";
+        })
+    && explains [ "environment.etc already writes /etc/vpn-egress-guard. Remove" ] (privateWith {
+      environment.etc."vpn-egress-guard".source = ./.;
+    })
+    && explains [ ] (privateWith {
+      environment.etc."vpn-egress-guard-notes".text = "";
+    })
+    && explains [ "unknown nftables tables: vpn_guard" ] (
+      messages (
+        evaluate (
+          lib.recursiveUpdate dhcpSettings {
+            networking.nftables.tables.vpn_guard = {
+              enable = false;
+              family = "inet";
+              content = "";
+            };
+          }
+        )
+      )
+    )
+    && explains [ "/etc/resolv.conf cannot be a link. Set mode = \"0644\" in" ] (
+      messages (evaluate (lib.recursiveUpdate dhcpSettings { environment.etc."resolv.conf".text = ""; }))
+    )
+    && explains [ ] (
+      messages (
+        evaluate (
+          lib.recursiveUpdate dhcpSettings {
+            environment.etc."resolv.conf" = {
+              text = "";
+              mode = "0644";
+            };
+          }
+        )
+      )
+    )
+    && explains [ "unknown nftables tables: vpn_guard" ] (privateWith {
+      services.vpnEgressGuard.reviewedInputTable = "vpn_guard";
+      networking.nftables.tables.vpn_guard = {
+        family = "inet";
+        content = "";
+      };
+    })
+    &&
+      explains
+        [
+          "archive is not set"
+          "services.vpnEgressGuard.qualifiedHost = true"
+          "services.vpnEgressGuard.independentRecovery = true"
+          "interface and router only apply without archive"
+        ]
+        (privateWith {
+          services.vpnEgressGuard.review = { };
+        })
+    && explains [ "review needs exactly the fields" ] (
+      artifacts.problems (fixture // { review = null; })
+    )
+    && explains [ "Tailscale 1.107.2 is not supported" ] (privateWith {
+      services.tailscale.package = pkgs.tailscale.overrideAttrs { version = "1.107.2"; };
+    })
+    && explains [ ] (privateWith {
+      services.tailscale.package = pkgs.tailscale.overrideAttrs { version = "1.108.0"; };
+    })
+    && lib.any (lib.hasInfix "networking.firewall.backend") (privateWith {
+      services.firewalld.enable = true;
+      networking.firewall.backend = "firewalld";
+    })
+    && lib.any (lib.hasInfix "interface and router only apply without archive") (
+      messages (
+        evaluate (lib.recursiveUpdate dhcpSettings { services.vpnEgressGuard.interface = "wlan0"; })
+      )
+    )
+  );
+  tailscale = proof "tailscale-releases" (
+    lib.all tailscale.supported releases.accepted
+    && !(lib.any tailscale.supported releases.rejected)
+    && tailscale.supported tailscale.minimum
+    && tailscale.supported pkgs.tailscale.version
+  );
+  # The evidence schema records the toolchain of the pinned lab, not a limit
+  # for users. It must follow this flake's own nixpkgs revision.
+  schema = proof "schema" (
+    lib.all (name: schema."$defs".helpers.properties.${name}.const == artifacts.helpers.${name}) (
+      builtins.attrNames artifacts.helpers
+    )
+    && schema.properties.record.properties.hardware.properties.tailscale.const == pkgs.tailscale.version
   );
   enabled = proof "enabled" (
     lib.assertMsg (violations on == [ ]) (builtins.toJSON (violations on))
@@ -135,6 +334,8 @@ in
     && !(lib.hasInfix "AF_INET" writer.serviceConfig.RestrictAddressFamilies)
     && guard.serviceConfig.Type == "oneshot"
     && guard.unitConfig.DefaultDependencies == "no"
+    && named "nft_socket" on.boot.kernelModules
+    && named "systemd-modules-load.service" units.vpn-egress-guard-base.after
     && named "network-pre.target" guard.before
     && named "vpn-egress-guard-base.service" guard.requires
     && named "vpn-egress-guard-worker.service" controller.bindsTo
@@ -167,11 +368,19 @@ in
         on.systemd.units."vpn-egress-guard-init.service".text
   );
   rejected = proof "rejected" (
-    named "vpnEgressGuard: conflicting firewall owner" (violations bad)
-    && named "vpnEgressGuard: independent qualification required" (violations bad)
-    && named "vpnEgressGuard: independent recovery required" (violations bad)
-    && named "vpnEgressGuard: service fencing or producer ordering changed" (violations bad)
-    && named "vpnEgressGuard: missing or mismatched review inputs" (violations wrong)
+    explains [
+      "networking.firewall.enable = false; (now true)"
+      "services.vpnEgressGuard.qualifiedHost = true"
+      "services.vpnEgressGuard.independentRecovery = true"
+      "service fencing or producer ordering changed"
+    ] (messages bad)
+    && explains [ "review.sha256 differs from the archive" ] (messages wrong)
+    && explains [ "archive is not set" ] (artifacts.problems (fixture // { archive = null; }))
+    && explains [ "review.helpers differs in nftables, as after a nixpkgs update" ] (
+      artifacts.problems (
+        lib.recursiveUpdate fixture { review.helpers.nftables = "/nix/store/other-nftables"; }
+      )
+    )
     && !(artifacts.valid {
       archive = null;
       review = { };

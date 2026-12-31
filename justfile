@@ -58,10 +58,10 @@ lab-eval:
     @nix eval --no-update-lock-file --no-warn-dirty --raw .#qualification.x86_64-linux.drvPath
     @echo
 
-# Test name lookups in a disposable Debian virtual machine. Requires KVM.
+# Boot the disposable labs side by side or one: debian, setup, recovery or failure. Requires KVM.
 [group('Tests')]
-vm-test:
-    @cat "$(nix build --no-update-lock-file --no-warn-dirty --no-link --print-out-paths --print-build-logs .#vmTests.x86_64-linux.debian)"
+vm-test lab="":
+    @nix build --no-update-lock-file --no-warn-dirty --no-link --print-out-paths --print-build-logs {{ if lab == "" { ".#vmTests.x86_64-linux.debian .#vmTests.x86_64-linux.setup .#vmTests.x86_64-linux.recovery .#vmTests.x86_64-linux.failure" } else { '".#vmTests.x86_64-linux.$1"' } }}
 
 # ── Checks ────────────────────────────────────────────────────────────────────
 

@@ -32,6 +32,19 @@ fn no_guard_no_network_and_never_grant_on_boot() {
             "/run/current-system/sw/bin/vpn-egress-guard-init close"
         );
     }
+    for unit in [BASE, GUARD] {
+        // Dependents keep waiting during a retry, and boot ends without a
+        // network after the last one.
+        assert_eq!(directive(unit, "Restart"), "on-failure");
+        assert_eq!(directive(unit, "RestartMode"), "direct");
+        // The interval must outlast five attempts that use up every timeout of
+        // a preflight, a start and both stop signals. Otherwise they never end.
+        let seconds = |name| directive(unit, name).parse::<u32>().unwrap();
+        let slowest = 2 * seconds("TimeoutStartSec") + 2 * seconds("TimeoutStopSec");
+        assert_eq!(seconds("StartLimitBurst"), 5);
+        assert!(seconds("StartLimitIntervalSec") > 5 * (slowest + seconds("RestartSec")));
+    }
+    assert!(includes(BASE, "After", "systemd-modules-load.service"));
     assert_eq!(directive(BASE, "ExecStart"), directive(BASE, "ExecStop"));
     assert!(!BASE.contains("Credential"));
     assert!(directive(GUARD, "ExecStart").ends_with("/vpn-egress-guard-init initialize"));

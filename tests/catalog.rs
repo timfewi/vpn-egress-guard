@@ -13,7 +13,7 @@ struct Fake {
 }
 
 fn report() -> Value {
-    json!({"BackendState":"Running", "Version":"1.104.6",
+    json!({"BackendState":"Running", "Version":"1.106.5",
         "Peer":{"slot":{"ID":"fixture7", "DNSName":"Lake-9.Mullvad.ts.net.", "Online":true, "ExitNodeOption":true}},
         "ExitNodeStatus":{"Online":true,"ID":"fixture7"}})
 }
@@ -133,22 +133,76 @@ async fn malformed_and_oversized_data_revoke() {
     api.status.push(b' ');
     assert!(catalog.refresh(&api).await.is_err());
     assert!(catalog.by_name("lake-9").is_none());
+    let peer = r#""DNSName":"","Online":false,"ExitNodeOption":false"#;
     for entries in [
-        r#""a":{"ID":"p"},"\u0061":{"ID":"q"}"#,
-        r#""a":{"ID":"p"},"b":{"ID":"p"}"#,
-        r#""a":{"ID":"p","ID":"q"}"#,
-        r#""a":{"ID":""}"#,
+        &format!(r#""a":{{"ID":"p",{peer}}},"\u0061":{{"ID":"q",{peer}}}"#),
+        &format!(r#""a":{{"ID":"p",{peer}}},"b":{{"ID":"p",{peer}}}"#),
+        &format!(r#""a":{{"ID":"p","ID":"q",{peer}}}"#),
+        &format!(r#""a":{{"ID":"",{peer}}}"#),
         r#""a":["p","",true,true]"#,
     ] {
         api.status =
-            format!(r#"{{"Version":"1.102.3","BackendState":"Running","Peer":{{{entries}}}}}"#)
+            format!(r#"{{"Version":"1.106.5","BackendState":"Running","Peer":{{{entries}}}}}"#)
                 .into_bytes();
         assert!(catalog.refresh(&api).await.is_err());
     }
-    for version in ["1.102.2", "1.104.03", "1.106.+5", "1.106.4", "1.108.7"] {
+}
+
+#[tokio::test]
+async fn updates_pass_from_the_minimum_release_and_other_versions_fail_closed() {
+    let cases: Value =
+        serde_json::from_str(include_str!("fixtures/tailscale-releases.json")).unwrap();
+    for (group, expected) in [("accepted", true), ("rejected", false)] {
+        for version in cases[group].as_array().unwrap() {
+            let mut data = report();
+            data["Version"] = version.clone();
+            let api = fake(data, true);
+            assert_eq!(
+                current(&api, &Intent::Auto).await.is_ok(),
+                expected,
+                "{version}"
+            );
+            assert_eq!(apply(&api, &Intent::Auto, None).await.is_ok(), expected);
+            assert_eq!(Catalog::default().refresh(&api).await.is_ok(), expected);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_changed_response_shape_is_invalid_and_never_an_empty_list() {
+    for field in ["ID", "DNSName", "Online", "ExitNodeOption"] {
         let mut data = report();
-        data["Version"] = json!(version);
-        assert!(catalog.refresh(&fake(data, true)).await.is_err());
+        data["Version"] = json!("1.200.1");
+        data["Peer"]["slot"].as_object_mut().unwrap().remove(field);
+        let error = Catalog::default().refresh(&fake(data, true)).await.err();
+        assert_eq!(error, Some("invalid local response"), "{field}");
+    }
+    for (path, value) in [
+        ("/Peer/slot/Expired", json!("no")),
+        ("/Peer/slot/Expired", json!(null)),
+        ("/ExitNodeStatus", json!(null)),
+        ("/ExitNodeStatus", json!(true)),
+        ("/ExitNodeStatus", json!({"ID":"fixture7"})),
+    ] {
+        let mut data = report();
+        data["Peer"]["slot"]["Expired"] = json!(false);
+        *data.pointer_mut(path).unwrap() = value;
+        let error = Catalog::default().refresh(&fake(data, true)).await.err();
+        assert_eq!(error, Some("invalid local response"), "{path}");
+    }
+    let mut unused = report();
+    unused.as_object_mut().unwrap().remove("ExitNodeStatus");
+    assert!(current(&fake(unused, true), &Intent::Auto).await.is_err());
+    for field in [
+        "CorpDNS",
+        "ExitNodeAllowLANAccess",
+        "ExitNodeIP",
+        "ExitNodeID",
+    ] {
+        let mut api = fake(report(), true);
+        api.prefs.as_object_mut().unwrap().remove(field);
+        let error = current(&api, &Intent::Auto).await.err();
+        assert_eq!(error, Some("invalid local response"), "{field}");
     }
 }
 
@@ -305,7 +359,7 @@ async fn successor_is_the_next_eligible_exit_in_relay_order() {
         assert_eq!(successor(&api).await.unwrap().id, expected);
         assert_eq!(*api.calls.lock().unwrap(), ["status"]);
     }
-    data["ExitNodeStatus"] = Value::Null;
+    data.as_object_mut().unwrap().remove("ExitNodeStatus");
     assert_eq!(
         successor(&fake(data.clone(), false)).await.unwrap().id,
         "n1"
