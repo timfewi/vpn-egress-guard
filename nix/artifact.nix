@@ -14,9 +14,14 @@ let
     // {
       "policy/profile.example.toml" = builtins.hashFile "sha256" ../examples/profile.example.toml;
     };
-  integration = lib.genAttrs [ "artifact.nix" "bundle.py" "module.nix" "units.nix" ] (
-    file: builtins.hashFile "sha256" (./. + "/${file}")
-  );
+  integration = lib.genAttrs [
+    "artifact.nix"
+    "bundle.py"
+    "module.nix"
+    "setup.nix"
+    "tailscale.nix"
+    "units.nix"
+  ] (file: builtins.hashFile "sha256" (./. + "/${file}"));
   binaryNames = [
     "vpnctl"
     "vpn-egress-guard-daemon"
@@ -61,32 +66,59 @@ let
     && builtins.match "[0-9a-f]{${toString size}}" s != null
     && builtins.match "0+" s == null;
   hashes = attrs: names: keys attrs names && lib.all (hex 64) (builtins.attrValues attrs);
-  valid =
+  describe =
+    expected: actual:
+    if builtins.isAttrs actual then
+      lib.concatStringsSep ", " (
+        builtins.filter (name: (expected.${name} or null) != (actual.${name} or null)) (
+          builtins.attrNames (expected // actual)
+        )
+      )
+    else
+      "no attribute set";
+  reviewNames = [
+    "revision"
+    "target"
+    "sha256"
+    "members"
+    "helpers"
+    "policy"
+    "integration"
+  ];
+  # Each entry names one part of the record that does not match. Later parts
+  # are only compared once the record has every field.
+  problems =
     { archive, review }:
-    archive != null
-    && builtins.pathExists archive
-    && keys review [
-      "revision"
-      "target"
-      "sha256"
-      "members"
-      "helpers"
-      "policy"
-      "integration"
-    ]
-    && hex 40 review.revision
-    && review.target == target
-    && hex 64 review.sha256
-    && builtins.hashFile "sha256" archive == review.sha256
-    && hashes review.members (generated ++ builtins.attrNames sources)
-    && lib.all (name: review.members.${name} == sources.${name}) (builtins.attrNames sources)
-    && review.integration == integration
-    && review.helpers == helpers
-    && hashes review.policy policyNames;
+    if archive == null then
+      [ "archive is not set" ]
+    else if !(builtins.pathExists archive) then
+      [ "archive does not exist" ]
+    else if !(keys review reviewNames) then
+      [ "review needs exactly the fields ${lib.concatStringsSep ", " reviewNames}" ]
+    else
+      lib.optional (!(hex 40 review.revision)) "review.revision is no full commit hash"
+      ++ lib.optional (review.target != target) "review.target is not ${target}"
+      ++ lib.optional (
+        !(hex 64 review.sha256) || builtins.hashFile "sha256" archive != review.sha256
+      ) "review.sha256 differs from the archive"
+      ++ lib.optional (
+        !(hashes review.members (generated ++ builtins.attrNames sources))
+        || lib.any (name: review.members.${name} != sources.${name}) (builtins.attrNames sources)
+      ) "review.members differs from this source revision"
+      ++ lib.optional (
+        review.integration != integration
+      ) "review.integration differs in ${describe integration review.integration}"
+      ++ lib.optional (
+        review.helpers != helpers
+      ) "review.helpers differs in ${describe helpers review.helpers}, as after a nixpkgs update"
+      ++ lib.optional (
+        !(hashes review.policy policyNames)
+      ) "review.policy needs one SHA-256 for each of ${lib.concatStringsSep ", " policyNames}";
+  valid = input: problems input == [ ];
   package =
     args@{ archive, review }:
     if !(valid args) then
-      throw "vpnEgressGuard: missing or mismatched review inputs"
+      throw "vpnEgressGuard: the release review does not match"
     else
       pkgs.runCommand "vpn-egress-guard-opt-${builtins.substring 0 12 review.sha256}"
         {
@@ -111,6 +143,7 @@ in
     helpers
     integration
     sources
+    problems
     valid
     package
     binaryNames

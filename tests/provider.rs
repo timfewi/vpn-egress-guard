@@ -30,7 +30,7 @@ impl Local for Api {
         };
         let data = match action {
             Action::Status => {
-                json!({"Version":"1.104.4","BackendState":"Running", "Peer":{"test":{"ID":"node1","DNSName":format!("{name}.mullvad.ts.net."),"Online":true,"ExitNodeOption":true}}, "ExitNodeStatus":{"ID":"node1","Online":true}})
+                json!({"Version":"1.106.5","BackendState":"Running", "Peer":{"test":{"ID":"node1","DNSName":format!("{name}.mullvad.ts.net."),"Online":true,"ExitNodeOption":true}}, "ExitNodeStatus":{"ID":"node1","Online":true}})
             }
             Action::Prefs => {
                 json!({"ExitNodeID":"node1","ExitNodeIP":"","ExitNodeAllowLANAccess":false,"CorpDNS":true})

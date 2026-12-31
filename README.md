@@ -7,7 +7,7 @@ Tailscale? VPN Egress Guard checks the exit identity, routes, public IPv4 and
 IPv6 addresses, and DNS. Its nftables firewall lets applications out only for
 short periods while all of these checks agree.
 
-[Try it](#try-it-offline) · [Commands](#vpnctl-commands) · [How it works](#how-it-works) · [Limits](#limits-and-privacy) · [Contributing](CONTRIBUTING.md) · [Documentation](#documentation)
+[Try it](#try-it-offline) · [NixOS setup](docs/installation.md) · [Commands](#vpnctl-commands) · [How it works](#how-it-works) · [Limits](#limits-and-privacy) · [Contributing](CONTRIBUTING.md) · [Documentation](#documentation)
 
 ## Try it offline
 
@@ -48,6 +48,25 @@ Finally, run `just demo`. It compares a
 [sample firewall snapshot](tests/fixtures/closed.json) with the rules expected
 while applications are blocked and prints `true`. Your own firewall is neither
 read nor changed.
+
+## Use it on NixOS
+
+A NetworkManager laptop needs the flake module and these options. Nix builds
+the package from source and the module writes the remaining files.
+
+```nix
+services.vpnEgressGuard = {
+  enable = true;
+  dhcp = true;
+  interface = "wlan0";
+  router = "192.168.1.1";
+  confirmLocalAccess = true;
+};
+```
+
+Follow the [setup guide](docs/installation.md#set-up-a-networkmanager-device)
+first. The guard blocks the network until an exit is verified, and operation
+with a real exit is [still unproven](docs/installation.md#what-is-unproven).
 
 ## vpnctl commands
 
@@ -111,8 +130,8 @@ See the [profile settings](docs/profile.md) for mode and exit selection.
 
 ## Limits and privacy
 
-- **Experimental.** The guard is disabled by default. Provider approval and
-  host qualification are still pending.
+- **Experimental.** The guard is disabled by default. No real device has been
+  qualified yet.
 - **No anonymity guarantee.** Traffic can pass through a changed exit until
   the next check detects it.
 - **Checks contact third parties.** They reach Mullvad and ipify even while
@@ -129,12 +148,11 @@ See the [profile settings](docs/profile.md) for mode and exit selection.
 - **No general exceptions.** Neither profile opens the LAN, direct Internet
   access, forwarding or captive portals.
 
-Two network profiles exist. **Static** is the default and uses
-systemd-networkd, a tested console and a narrow SSH reply path.
-**[DHCP](docs/profile.md#dhcp)** is experimental
-and unqualified. It uses one NetworkManager interface, needs local console
-access with OpenSSH disabled, and lets verified applications reach devices in
-the same tailnet.
+Two network profiles exist. **DHCP** is for one NetworkManager interface. It
+needs local console access with OpenSSH disabled and lets verified
+applications reach devices in the same tailnet. **Static** uses
+systemd-networkd, a tested console and a narrow SSH reply path. It requires a
+[reviewed release](docs/installation.md#reviewed-release).
 
 ## Work with a coding agent
 
@@ -151,7 +169,7 @@ offline and needs no live credentials. Example prompts:
 
 - [Profile settings](docs/profile.md)
 - [Status, permissions and privacy](docs/status.md)
-- [Host evaluation and recovery](docs/installation.md)
+- [NixOS setup and recovery](docs/installation.md)
 - [Disposable test lab](qualification/README.md)
 
 ## Security

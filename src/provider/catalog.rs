@@ -40,10 +40,6 @@ impl Action {
 }
 
 pub trait Local: Sync {
-    /// Schema compatibility is not sufficient for a production deployment.
-    fn supports(&self, version: &str) -> bool {
-        supported(version)
-    }
     fn exchange(
         &self,
         action: Action,
@@ -79,12 +75,13 @@ async fn fetch<T: DeserializeOwned>(api: &impl Local, action: Action) -> Result<
 struct Peer {
     #[serde(rename = "ID")]
     stable: String,
-    #[serde(rename = "DNSName", default)]
+    #[serde(rename = "DNSName")]
     dns: String,
-    #[serde(rename = "Online", default)]
+    #[serde(rename = "Online")]
     live: bool,
-    #[serde(rename = "ExitNodeOption", default)]
+    #[serde(rename = "ExitNodeOption")]
     offered: bool,
+    // Tailscale leaves this field out unless the key has expired.
     #[serde(rename = "Expired", default)]
     expired: bool,
 }
@@ -171,28 +168,42 @@ struct Report {
     state: String,
     #[serde(rename = "Peer")]
     offers: Offers,
-    #[serde(rename = "ExitNodeStatus")]
+    // Tailscale leaves this field out while no exit node is in use. A null is
+    // no known shape.
+    #[serde(rename = "ExitNodeStatus", default, deserialize_with = "present")]
     active: Option<Object<Active>>,
 }
 
+fn present<'de, D: Deserializer<'de>>(input: D) -> Result<Option<Object<Active>>, D::Error> {
+    Object::deserialize(input).map(Some)
+}
+
+/// Shared with the NixOS module, which reports the same limit before a build.
+const MINIMUM: &str = include_str!("minimum-tailscale-release");
+
+/// A stable release has three plain numbers of up to nine digits and an even
+/// minor number.
+fn stable(version: &str) -> Option<[u32; 3]> {
+    let mut parts = version.split('.').map(|part| {
+        let number: u32 = part.parse().ok()?;
+        (part.len() <= 9 && part == number.to_string()).then_some(number)
+    });
+    let release = [parts.next()??, parts.next()??, parts.next()??];
+    (parts.next().is_none() && release[1].is_multiple_of(2)).then_some(release)
+}
+
+/// Updates pass from the minimum on. The response types, the packet policy and
+/// the verification of every exit stay strict for each release.
 fn supported(version: &str) -> bool {
-    let Some((branch, patch)) = version.rsplit_once('.') else {
-        return false;
-    };
-    let patches = match branch {
-        "1.102" => 3..=3,
-        "1.104" => 4..=6,
-        "1.106" => 5..=7,
-        _ => return false,
-    };
-    patch
-        .parse::<u32>()
-        .is_ok_and(|n| patches.contains(&n) && patch == n.to_string())
+    match (stable(version), stable(MINIMUM.trim_end())) {
+        (Some(running), Some(minimum)) => running[0] == minimum[0] && running >= minimum,
+        _ => false,
+    }
 }
 
 async fn report(api: &impl Local) -> Result<Report, &'static str> {
     let data: Report = fetch(api, Action::Status).await?;
-    if data.state != "Running" || !supported(&data.version) || !api.supports(&data.version) {
+    if data.state != "Running" || !supported(&data.version) {
         return Err(UNAVAILABLE);
     }
     Ok(data)

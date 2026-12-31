@@ -1,5 +1,5 @@
 {
-  "checksum": "bdf8219795d493ff34f62e56d090053906c93f32ffbde18061171c27ace78700",
+  "checksum": "103081362ffb195732adac04917cf40a6621a5595b644f4c7db4ede5ad3de78b",
   "crates": {
     "android_system_properties 0.1.7": {
       "name": "android_system_properties",
@@ -9294,9 +9294,9 @@
       ],
       "license_file": "LICENSE-APACHE"
     },
-    "vpn-egress-guard 0.1.0": {
+    "vpn-egress-guard 0.2.0": {
       "name": "vpn-egress-guard",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "package_url": null,
       "repository": null,
       "targets": [
@@ -9397,7 +9397,7 @@
           "selects": {}
         },
         "edition": "2024",
-        "version": "0.1.0"
+        "version": "0.2.0"
       },
       "license": "PolyForm-Noncommercial-1.0.0",
       "license_ids": [
@@ -11846,7 +11846,7 @@
   },
   "binary_crates": [],
   "workspace_members": {
-    "vpn-egress-guard 0.1.0": ""
+    "vpn-egress-guard 0.2.0": ""
   },
   "conditions": {
     "aarch64-pc-windows-gnullvm": [],

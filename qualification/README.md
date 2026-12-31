@@ -26,6 +26,25 @@ must fail, otherwise the lab proves nothing.
 The lab does not start the daemon, Tailscale or a provider check. It is not
 part of `ci/check.sh` and is no qualification evidence.
 
+## Private setup lab
+
+`just vm-test setup`, `recovery` and `failure` boot the documented
+[NixOS options](../docs/installation.md#set-up-a-networkmanager-device) in a
+virtual machine with NetworkManager, next to a router with DHCP and IPv6 router
+advertisements. It needs KVM.
+
+An unguarded machine first proves that the router page and the IPv6 address are
+available. The guarded one must close before networking, accept the complete
+network path, deny the page for three accounts, take no IPv6 address, keep
+unchanged files across an activation and repair changed ones. The recovery lab
+makes the first attempt of the early unit fail, changes the wiring of the
+running worker and restarts the machine. The failure lab lets each start of the
+early unit time out. The attempts must end and the network must stay off.
+
+A [stand-in](tailscale_stub.py) for the Tailscale daemon supplies the tunnel
+device, routes and local API with a made-up future release number. There is no
+exit, so the guard can never open here. The lab is no qualification evidence.
+
 ## Offline assertions and private replay
 
 From the repository root:
@@ -274,7 +293,7 @@ On success reinstall the original links through the guard and verify the full
 closed baseline before continuing. These samples measure an independent
 serialized bracket, not all guard startup work, a live provider lease or a
 worst-case guarantee under load. Keep the original traces for the separate
-[lab and hardware evidence review](../docs/installation.md#release-checks).
+[lab and hardware evidence review](../docs/installation.md#reviewed-release).
 
 ## Still required separately
 

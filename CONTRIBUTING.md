@@ -61,13 +61,18 @@ If the number of suites or cases changes, update the
   flows, closure after a failure and the effect on recovery while locked. These
   changes need an independent security and host integration review. Repeat the
   isolated qualification with the exact artifacts before deployment.
-- **Name lookups or the controller unit:** Also run `just vm-test`. It boots a
-  disposable [Debian virtual machine](qualification/README.md#debian-name-lookup-lab)
-  and needs KVM. Public CI does not run it.
+- **Name lookups, units or the NixOS module:** Also run `just vm-test`. It boots
+  the disposable [Debian](qualification/README.md#debian-name-lookup-lab) and
+  [setup](qualification/README.md#private-setup-lab) labs side by side and needs
+  KVM. Public CI does not run them.
+- **Tailscale releases:** Raise the
+  [minimum release](src/provider/minimum-tailscale-release) only when the guard
+  needs a newer behavior. Rust and Nix read this file and share the
+  [version cases](tests/fixtures/tailscale-releases.json).
 - **Dependencies, TLS or lockfiles:** Review sources, licenses, attribution, feature changes and hashes.
 - **Release contents:** The disabled example profile is the only synthetic
   example allowed in the release archive. Follow the
-  [release checks](docs/installation.md#release-checks) before publishing a build.
+  [release checks](docs/installation.md#reviewed-release) before publishing a build.
 - **The disposable lab:** `just lab-eval` does not run it. A
   [real run](qualification/README.md) needs separately reviewed artifacts and
   an isolated operator, never a privileged CI job.

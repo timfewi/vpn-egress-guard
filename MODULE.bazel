@@ -1,6 +1,6 @@
 module(
     name = "vpn_egress_guard",
-    version = "0.1.0",
+    version = "0.2.0",
 )
 
 bazel_dep(name = "rules_rust", version = "0.67.0")

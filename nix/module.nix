@@ -8,9 +8,24 @@ let
   cfg = config.services.vpnEgressGuard;
   inherit (lib) mkIf mkOption types;
   artifacts = import ./artifact.nix { inherit pkgs; };
-  inputs = { inherit (cfg) archive review; };
-  valid = artifacts.valid inputs;
-  package = artifacts.package inputs;
+  tailscale = import ./tailscale.nix { inherit lib; };
+  release = { inherit (cfg) archive review; };
+  reviewed = cfg.archive != null || cfg.review != null;
+  valid =
+    if reviewed then
+      artifacts.valid release
+    else
+      cfg.dhcp && cfg.interface != null && cfg.router != null;
+  package = if reviewed then artifacts.package release else pkgs.callPackage ./package.nix { };
+  setup = import ./setup.nix {
+    inherit
+      lib
+      pkgs
+      package
+      cfg
+      ;
+  };
+  policy = if reviewed then cfg.review.policy else setup.policy;
   user = uid: group: {
     inherit uid group;
     isSystemUser = true;
@@ -70,6 +85,54 @@ let
     inherit assertion;
     message = "vpnEgressGuard: " + message;
   };
+  # One message names every setting that differs and the value it needs.
+  expect =
+    topic: wanted:
+    let
+      show = lib.generators.toPretty { multiline = false; };
+      wrong = lib.filterAttrs (_: setting: setting.now != setting.want) wanted;
+      change = name: setting: "${name} = ${show setting.want}; (now ${show setting.now})";
+    in
+    check (wrong == { }) "${topic}: ${lib.concatStringsSep " " (lib.mapAttrsToList change wrong)}";
+  is = now: want: { inherit now want; };
+  guardTable = "vpn_guard";
+  uplinkTable = "vpn-egress-guard-uplink";
+  inputTables = [
+    "nixos-fw"
+    uplinkTable
+  ]
+  ++ lib.optional (
+    cfg.reviewedInputTable != null && cfg.reviewedInputTable != guardTable
+  ) cfg.reviewedInputTable;
+  foreignTables = builtins.attrNames (
+    lib.filterAttrs (
+      key: table: !(builtins.elem key inputTables && builtins.elem table.name inputTables)
+    ) net.nftables.tables
+  );
+  # Match the file or folder that an entry writes, not the name it goes by.
+  # Appending to a path resolves parts such as "./" and "../".
+  etcPath = entry: toString (/. + "/etc/${builtins.unsafeDiscardStringContext entry.target}");
+  within = folder: path: path == folder || lib.hasPrefix "${folder}/" path;
+  etcEntries = lib.filterAttrs (
+    _: entry: entry.enable && lib.any (within (etcPath entry)) setup.paths
+  ) config.environment.etc;
+  etcLinks = lib.filterAttrs (
+    _: entry: entry.mode == "symlink" && builtins.elem (etcPath entry) setup.paths
+  ) etcEntries;
+  # NetworkManager reads this folder after its main file.
+  overrides = "/etc/NetworkManager/conf.d";
+  etcOverrides = lib.filterAttrs (
+    _: entry: entry.enable && (within overrides (etcPath entry) || within (etcPath entry) overrides)
+  ) config.environment.etc;
+  etcTargets = entries: lib.concatMapStringsSep ", " etcPath (builtins.attrValues entries);
+  etcNames =
+    entries:
+    lib.concatMapStringsSep ", " (name: "environment.etc.\"${name}\"") (builtins.attrNames entries);
+  privateAddress =
+    types.strMatching "(10[.][0-9]{1,3}|172[.](1[6-9]|2[0-9]|3[01])|192[.]168)[.][0-9]{1,3}[.][0-9]{1,3}"
+    // {
+      description = "private IPv4 address such as 192.168.1.1";
+    };
   baseUnits = import ./units.nix { inherit lib package; };
   early = baseUnits.services.vpn-egress-guard-init;
   raw =
@@ -164,7 +227,7 @@ let
     );
   identity = key: file: ''
     test -f ${file} && test ! -L ${file} || exit 1
-    printf '%s  %s\n' '${cfg.review.policy.${key}}' ${file} | sha256sum --strict --status -c -
+    printf '%s  %s\n' '${policy.${key}}' ${file} | sha256sum --strict --status -c -
   '';
   wiring = identity "links" ''"$CREDENTIALS_DIRECTORY/links"'';
   bootstrap = identity "bootstrap" "/etc/vpn-egress-guard/bootstrap.conf";
@@ -218,116 +281,257 @@ in
 {
   options.services.vpnEgressGuard = {
     enable = lib.mkEnableOption "experimental verified outbound policy";
-    dhcp = lib.mkEnableOption "the single-device DHCP and local console profile";
+    dhcp = lib.mkEnableOption "the profile for one NetworkManager interface and a local console";
+    interface = mkOption {
+      type = types.nullOr (types.strMatching "[a-zA-Z][a-zA-Z0-9_-]{0,14}");
+      default = null;
+      example = "wlan0";
+      description = "The only network interface of this device, as listed by `ip link`.";
+    };
+    router = mkOption {
+      type = types.nullOr privateAddress;
+      default = null;
+      example = "192.168.1.1";
+      description = ''
+        Address of the home router, as printed by `ip route show default`.
+        While an exit is verified, `user` can open its web page. Other
+        networks work too, without access to their routers.
+      '';
+    };
+    user = mkOption {
+      type = types.ints.between 1000 59999;
+      default = 1000;
+      description = "Local user ID that can open the web page of the home router.";
+    };
+    mode = mkOption {
+      type = types.enum [
+        "auto"
+        "manual"
+      ];
+      default = "auto";
+      description = "Whether checks start by themselves or only after `vpnctl select` or `vpnctl verify`.";
+    };
+    confirmLocalAccess = mkOption {
+      type = types.bool;
+      default = false;
+      description = ''
+        Confirms that you can log in with the screen and keyboard of this
+        device and can start the previous generation from its boot menu.
+      '';
+    };
     reviewedInputTable = mkOption {
       type = types.nullOr (types.strMatching "[a-zA-Z][a-zA-Z0-9_-]*");
       default = null;
-      description = "Optional name of one independently reviewed input table for the DHCP profile.";
+      description = "Optional name of one additional nftables input table that you have checked yourself.";
     };
     archive = mkOption {
       type = types.nullOr types.path;
       default = null;
-      description = "Local, reviewed, optimized release.tar, never a package to rebuild.";
+      description = ''
+        Optional reviewed release.tar. Together with `review` it replaces the
+        package built from source and the generated files.
+      '';
     };
     review = mkOption {
-      type = types.attrsOf types.raw;
-      default = { };
-      description = "Independent non-secret revision, target, archive, member, integration, policy and helper identities.";
+      type = types.nullOr (types.attrsOf types.raw);
+      default = null;
+      description = "Independent non-secret revision, target, archive, member, integration, policy and helper identities for `archive`.";
     };
     qualifiedHost = mkOption {
       type = types.bool;
       default = false;
-      description = "Separate administrator attestation of the exact host and artifacts, not a bypass for runtime validation.";
+      description = "For a reviewed release: administrator attestation of the exact host and artifacts, not a bypass for runtime validation.";
     };
     independentRecovery = mkOption {
       type = types.bool;
       default = false;
-      description = "Independent console recovery and rollback have been rehearsed while closed.";
+      description = "For a reviewed release: independent console recovery and rollback have been rehearsed while closed.";
     };
   };
   config = mkIf cfg.enable (
     lib.mkMerge [
       {
+        services.tailscale.extraSetFlags = flags;
         assertions = [
-          (check valid "missing or mismatched review inputs")
-          (check cfg.qualifiedHost "independent qualification required")
-          (check cfg.independentRecovery "independent recovery required")
-          (check (pkgs.stdenv.hostPlatform.system == "x86_64-linux") "unsupported host platform")
           (check (
-            if dhcp then
-              net.firewall.enable
-              && net.nftables.enable
-              && !net.nftables.flushRuleset
-              && net.nftables.ruleset == ""
-              && net.nftables.rulesetFile == null
-              && !(net.nftables.tables ? vpn_guard)
-              && lib.all (name: name == "nixos-fw" || name == cfg.reviewedInputTable) (
-                builtins.attrNames net.nftables.tables
-              )
-            else
-              !net.firewall.enable && !net.nftables.enable
-          ) "conflicting firewall owner")
-          (check (
-            if dhcp then
-              net.networkmanager.enable
-              && net.networkmanager.dns == "none"
-              && !net.useNetworkd
-              && !config.systemd.network.enable
-              && !net.useDHCP
-              && !net.dhcpcd.enable
-              && !config.boot.initrd.network.enable
-            else
-              net.useNetworkd
-              && config.systemd.network.enable
-              && !net.networkmanager.enable
-              && !net.useDHCP
-              && !net.dhcpcd.enable
-              && !config.boot.initrd.network.enable
-              && lib.any static (builtins.attrValues config.systemd.network.networks)
-          ) "unsupported uplink configuration")
-          (check (!config.services.resolved.enable && !net.resolvconf.enable) "conflicting resolver manager")
-          (check (
-            if dhcp then !ssh.enable else ssh.enable && !ssh.startWhenNeeded && ssh.ports == [ 22 ]
-          ) "unexpected recovery service configuration")
-          (check (
-            ts.enable
-            && ts.interfaceName == "tailscale0"
-            && ts.useRoutingFeatures == "client"
-            && !ts.openFirewall
-            && ts.port == 41641
-            && ts.authKeyFile == null
-            && ts.extraSetFlags == flags
-            && ts.extraUpFlags == [ ]
-            && ts.extraDaemonFlags == [ ]
-            && ts.relayServerPort == null
-          ) "pre-provisioned Tailscale client required")
-          (check (builtins.elem ts.package.version [
-            "1.106.5"
-            "1.106.6"
-          ]) "unsupported Tailscale release")
-          (check (
-            ts.package == pkgs.tailscale
-            && ssh.package == pkgs.openssh
-            && config.systemd.package == pkgs.systemd
-            && config.boot.kernelPackages.kernel == pkgs.linuxPackages.kernel
-          ) "unsupported helper or kernel override")
+            pkgs.stdenv.hostPlatform.system == "x86_64-linux"
+          ) "only x86_64-linux is supported, not ${pkgs.stdenv.hostPlatform.system}")
         ];
       }
+      (mkIf (!reviewed) {
+        assertions = [
+          (check dhcp "set services.vpnEgressGuard.dhcp = true for a NetworkManager device. The static profile needs a reviewed release in archive and review.")
+        ];
+      })
+      (mkIf (!reviewed && dhcp) {
+        assertions = [
+          (check (cfg.interface != null)
+            "set services.vpnEgressGuard.interface to the network interface of this device, for example \"wlan0\". The command `ip link` lists it."
+          )
+          (check (cfg.router != null)
+            "set services.vpnEgressGuard.router to the address of your home router, for example \"192.168.1.1\". The command `ip route show default` prints it."
+          )
+          (check cfg.confirmLocalAccess "set services.vpnEgressGuard.confirmLocalAccess = true once you have logged in with this device's own screen and keyboard and found the previous generation in its boot menu. The guard blocks the network until an exit is verified, and OpenSSH stays off.")
+          (check (lib.versionAtLeast config.boot.kernelPackages.kernel.version "6.5") "Linux 6.5 or newer is required, not ${config.boot.kernelPackages.kernel.version}. Set boot.kernelPackages = pkgs.linuxPackages.")
+          (check (
+            config.services.resolved.enable || etcEntries == { }
+          ) "environment.etc already writes ${etcTargets etcEntries}. Remove ${etcNames etcEntries}.")
+        ];
+      })
+      (mkIf reviewed {
+        assertions = [
+          (check valid "the release review does not match: ${lib.concatStringsSep "; " (artifacts.problems release)}. Repeat the review, or remove archive and review to build from source.")
+          (check cfg.qualifiedHost "set services.vpnEgressGuard.qualifiedHost = true after qualifying this exact host and release")
+          (check cfg.independentRecovery "set services.vpnEgressGuard.independentRecovery = true after rehearsing recovery and rollback from an independent console")
+          (check (
+            config.services.resolved.enable || etcLinks == { }
+          ) "${etcTargets etcLinks} cannot be a link. Set mode = \"0644\" in ${etcNames etcLinks}.")
+          (check (cfg.interface == null && cfg.router == null)
+            "interface and router only apply without archive and review. A reviewed release reads its own links.json and profile.toml."
+          )
+          (check
+            (
+              ts.package == pkgs.tailscale
+              && ssh.package == pkgs.openssh
+              && config.systemd.package == pkgs.systemd
+              && config.boot.kernelPackages.kernel == pkgs.linuxPackages.kernel
+            )
+            "a reviewed release needs the default tailscale, openssh, systemd and kernel packages of its nixpkgs revision"
+          )
+        ];
+      })
+      (mkIf (reviewed || dhcp) {
+        assertions = [
+          (expect "Tailscale client" {
+            "services.tailscale.enable" = is ts.enable true;
+            "services.tailscale.interfaceName" = is ts.interfaceName "tailscale0";
+            "services.tailscale.useRoutingFeatures" = is ts.useRoutingFeatures "client";
+            "services.tailscale.openFirewall" = is ts.openFirewall false;
+            "services.tailscale.port" = is ts.port 41641;
+            "services.tailscale.authKeyFile" = is ts.authKeyFile null;
+            "services.tailscale.extraSetFlags" = is ts.extraSetFlags flags;
+            "services.tailscale.extraUpFlags" = is ts.extraUpFlags [ ];
+            "services.tailscale.extraDaemonFlags" = is ts.extraDaemonFlags [ ];
+            "services.tailscale.relayServerPort" = is ts.relayServerPort null;
+          })
+          (check (tailscale.supported ts.package.version) "Tailscale ${ts.package.version} is not supported. Use a stable release from ${tailscale.minimum} on, for example by updating nixpkgs.")
+          (expect "resolver" {
+            "services.resolved.enable" = is config.services.resolved.enable false;
+            "networking.resolvconf.enable" = is net.resolvconf.enable false;
+          })
+        ];
+      })
+      (mkIf dhcp {
+        networking = {
+          networkmanager = {
+            enable = lib.mkDefault true;
+            dns = mkIf (!config.services.resolved.enable) "none";
+          };
+          dhcpcd.enable = false;
+          resolvconf.enable = lib.mkDefault false;
+          nftables = {
+            enable = lib.mkDefault true;
+            # The guard proves an IPv4-only uplink. An address from a router
+            # advertisement would keep it closed.
+            tables.${uplinkTable} = {
+              family = "ip6";
+              content = ''
+                chain input {
+                  type filter hook input priority filter - 1; policy accept;
+                  iifname != { "lo", "tailscale0" } icmpv6 type nd-router-advert drop
+                }
+              '';
+            };
+          };
+        };
+        services.resolved.enable = lib.mkDefault false;
+        services.tailscale = {
+          enable = lib.mkDefault true;
+          useRoutingFeatures = lib.mkDefault "client";
+        };
+        assertions = [
+          (expect "firewall" {
+            "networking.firewall.enable" = is net.firewall.enable true;
+            "networking.firewall.backend" = is net.firewall.backend "nftables";
+            "networking.nftables.enable" = is net.nftables.enable true;
+            "networking.nftables.flushRuleset" = is net.nftables.flushRuleset false;
+            "networking.nftables.extraDeletions" = is net.nftables.extraDeletions "";
+            "networking.nftables.ruleset" = is net.nftables.ruleset "";
+            "networking.nftables.rulesetFile" = is net.nftables.rulesetFile null;
+          })
+          (check (foreignTables == [ ])
+            "unknown nftables tables: ${lib.concatStringsSep ", " foreignTables}. Remove them, or name one input table that you have checked in services.vpnEgressGuard.reviewedInputTable. ${guardTable} is reserved for the guard."
+          )
+          (expect "NetworkManager" (
+            {
+              "networking.networkmanager.enable" = is net.networkmanager.enable true;
+              "networking.networkmanager.insertNameservers" = is net.networkmanager.insertNameservers [ ];
+              "networking.networkmanager.appendNameservers" = is net.networkmanager.appendNameservers [ ];
+              "networking.useNetworkd" = is net.useNetworkd false;
+              "systemd.network.enable" = is config.systemd.network.enable false;
+              "networking.useDHCP" = is net.useDHCP false;
+              "networking.dhcpcd.enable" = is net.dhcpcd.enable false;
+              "boot.initrd.network.enable" = is config.boot.initrd.network.enable false;
+            }
+            // lib.optionalAttrs (!config.services.resolved.enable) {
+              "networking.networkmanager.dns" = is net.networkmanager.dns "none";
+            }
+            // lib.optionalAttrs (net.networkmanager.settings ? main.dns) {
+              "networking.networkmanager.settings.main.dns" = is net.networkmanager.settings.main.dns "none";
+            }
+          ))
+          (check (etcOverrides == { })
+            "${etcTargets etcOverrides} can override the resolver settings of NetworkManager. Move the settings from ${etcNames etcOverrides} to networking.networkmanager.settings."
+          )
+          (expect "remote login" { "services.openssh.enable" = is ssh.enable false; })
+        ];
+      })
+      (mkIf (reviewed && !dhcp) {
+        assertions = [
+          (expect "firewall" {
+            "networking.firewall.enable" = is net.firewall.enable false;
+            "networking.nftables.enable" = is net.nftables.enable false;
+          })
+          (expect "static uplink" {
+            "networking.useNetworkd" = is net.useNetworkd true;
+            "systemd.network.enable" = is config.systemd.network.enable true;
+            "networking.networkmanager.enable" = is net.networkmanager.enable false;
+            "networking.useDHCP" = is net.useDHCP false;
+            "networking.dhcpcd.enable" = is net.dhcpcd.enable false;
+            "boot.initrd.network.enable" = is config.boot.initrd.network.enable false;
+          })
+          (check (lib.any static (builtins.attrValues config.systemd.network.networks)) "systemd.network.networks needs one entry for uplink0 with a /24 and a /64 address, DHCP = \"no\" and IPv6AcceptRA = false")
+          (expect "SSH recovery" {
+            "services.openssh.enable" = is ssh.enable true;
+            "services.openssh.startWhenNeeded" = is ssh.startWhenNeeded false;
+            "services.openssh.ports" = is ssh.ports [ 22 ];
+          })
+        ];
+      })
       (mkIf (valid && dhcp) {
-        networking.networkmanager.dns = "none";
-        networking.dhcpcd.enable = false;
         systemd.targets.sleep.requires = [ "vpn-egress-guard-sleep.service" ];
         assertions = [
           (check (builtins.elem "vpn-egress-guard-sleep.service" config.systemd.targets.sleep.requires) "mandatory suspend fence missing")
         ];
       })
+      (mkIf (valid && reviewed) {
+        system.extraDependencies = builtins.attrValues artifacts.support;
+      })
+      (mkIf (valid && !reviewed) {
+        system.activationScripts.vpnEgressGuardFiles = lib.stringAfter [ "etc" ] "${setup.install}\n";
+        system.checks = [ setup.check ];
+      })
       (mkIf valid {
+        boot.kernelModules = [
+          "nf_tables"
+          "nft_ct"
+          "nft_socket"
+        ];
         environment.systemPackages = [
           package
           pkgs.iproute2
           pkgs.nftables
         ];
-        system.extraDependencies = builtins.attrValues artifacts.support;
         system.checks = [ pathCheck ];
         users.groups = {
           vpnwriter = { };
@@ -343,7 +547,6 @@ in
             AllowSuspendThenHibernate = false;
           };
         };
-        services.tailscale.extraSetFlags = flags;
         assertions = [
           (check (lib.all preserves (builtins.attrNames units.services)) "service fencing or producer ordering changed")
           (check (

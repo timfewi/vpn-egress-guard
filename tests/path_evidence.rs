@@ -251,7 +251,7 @@ impl Local for Service {
     }
 }
 #[tokio::test]
-async fn expired_rekeyed_and_unreviewed_provider_identities_fail_closed() {
+async fn expired_rekeyed_and_outdated_provider_identities_fail_closed() {
     let report = json!({"Version":"1.106.5","BackendState":"Running","Peer":{"key1":{"ID":"peer","DNSName":"lake.mullvad.ts.net.","Online":true,"ExitNodeOption":true}},"ExitNodeStatus":{"ID":"peer","Online":true}});
     let intent = Intent::Pinned("peer".into());
     let selected = catalog::current(&Service(report.clone()), &intent)
@@ -260,18 +260,9 @@ async fn expired_rekeyed_and_unreviewed_provider_identities_fail_closed() {
     let mut updated = report.clone();
     updated["Peer"] = json!({"key2":report["Peer"]["key1"]});
     assert!(selected != catalog::current(&Service(updated), &intent).await.unwrap());
-    for version in [
-        "1.106.05",
-        "1.106.5-rc.1",
-        "1.106.5-other",
-        "1.106.500",
-        "1.108.0",
-        "1.104.3",
-    ] {
-        let mut bad = report.clone();
-        bad["Version"] = json!(version);
-        assert!(catalog::current(&Service(bad), &intent).await.is_err());
-    }
+    let mut outdated = report.clone();
+    outdated["Version"] = json!("1.104.6");
+    assert!(catalog::current(&Service(outdated), &intent).await.is_err());
     for (key, value) in [
         ("Expired", json!(true)),
         ("Online", json!(false)),

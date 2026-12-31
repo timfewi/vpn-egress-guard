@@ -98,11 +98,12 @@ In the target flake, replace `HOST` with the actual configuration name and run
 Expect `false`. Run the target's evaluation checks and review the diff for
 unexpected changes to units, firewall ownership and unrelated pins.
 
-Stop at evaluation. The Cargo build and synthetic review fixtures cannot
-supply deployment artifacts. Live deployment requires independently reviewed
-optimized Bazel artifacts, [release checks](../../../docs/installation.md#release-checks)
-and [recovery](../../../docs/installation.md#recovery). Keep real policy files,
-credentials and approval records outside source control.
+Stop at evaluation unless the user asks to enable the guard. Then follow the
+[setup guide](../../../docs/installation.md#set-up-a-networkmanager-device) and
+leave activation and the restart to the user. Never set `confirmLocalAccess`
+for them. Tell them [what is unproven](../../../docs/installation.md#what-is-unproven)
+and how to [recover](../../../docs/installation.md#recovery). Keep real policy
+files, credentials and approval records outside source control.
 
 ## Report the result
 

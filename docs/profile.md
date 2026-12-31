@@ -1,5 +1,8 @@
 # Profile v1
 
+The [NixOS setup](installation.md#set-up-a-networkmanager-device) writes this
+file for you. Edit it by hand only for a reviewed release.
+
 Validate the [disabled example](../examples/profile.example.toml) with
 `just vpnctl profile validate --offline examples/profile.example.toml`.
 Use UTF-8 TOML up to 16 KiB. Unknown and duplicate keys fail validation.
@@ -40,6 +43,38 @@ user = 1000
 ```
 
 Use a private IPv4 gateway and a local UID from 1000 to 59999 excluding
-39801–39804. This UID gets router web access only. Keep the recovery fields
-in the credential and set `transport` to an empty list. DHCP requires a local
-console and OpenSSH disabled. See [host evaluation](installation.md).
+39801–39804. This UID gets router web access only. DHCP requires a local
+console and OpenSSH disabled.
+
+## Wiring files
+
+A [reviewed release](installation.md#reviewed-release) reads four files. They
+must be regular files owned by root that no one else can write. In
+`environment.etc` this takes `mode = "0644"`.
+
+| File | Content |
+| --- | --- |
+| `/etc/vpn-egress-guard/profile.toml` | The profile above with `enabled = true` |
+| `/etc/vpn-egress-guard/links.json` | The addresses for the packet filter, see below |
+| `/etc/vpn-egress-guard/bootstrap.conf` | `nameserver` lines that Tailscale uses before the tunnel is up |
+| `/etc/resolv.conf` | Exactly `nameserver 100.100.100.100` |
+
+All fields of `links.json` except `dhcp` are required. Unknown fields fail.
+
+| Field | Value |
+| --- | --- |
+| `dhcp` | The same `interface`, `router` and `user` as in the profile, omitted for the static profile |
+| `recovery4`, `recovery6` | Tailnet addresses of the device that may use SSH recovery. The DHCP profile ignores them but needs valid addresses. |
+| `bootstrap4`, `bootstrap6` | Public addresses of the bootstrap name servers |
+| `transport` | Up to 64 public addresses for the tunnel in the static profile, `[]` with DHCP |
+
+```json
+{
+  "dhcp": { "interface": "net0", "router": "192.168.42.1", "user": 1000 },
+  "recovery4": "100.64.0.1",
+  "recovery6": "fd7a:115c:a1e0::1",
+  "bootstrap4": "9.9.9.9",
+  "bootstrap6": "2620:fe::fe",
+  "transport": []
+}
+```
